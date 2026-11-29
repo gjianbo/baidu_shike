@@ -190,6 +190,8 @@ internal object ExtensionDownload {
                     "ENGINE_UNAVAILABLE" -> "无法启动扩展的下载引擎"
                     "INVALID_ARTIFACT" -> "扩展未生成完整的 MP4 文件"
                     "NO_VIDEO" -> "未找到可下载的视频，请确认这是视频笔记或重新分享链接"
+                    "DOUYIN_UNAVAILABLE" -> "抖音视频已不可用，请重新分享有效链接"
+                    "DOUYIN_SOURCE_UNAVAILABLE" -> "暂时无法读取抖音视频，请确认链接仍可播放后重试"
                     "LIVE_NOT_READY" -> "直播结束并生成回放后即可下载"
                     else -> "扩展下载失败，请检查链接或站点状态"
                 })

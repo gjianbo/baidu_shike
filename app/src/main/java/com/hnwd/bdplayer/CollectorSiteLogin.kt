@@ -5,6 +5,7 @@ import android.app.AlertDialog
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams
 import android.view.WindowManager
@@ -31,7 +32,7 @@ internal object CollectorSiteLogin {
           const body = document.body;
           const text = body && body.innerText ? body.innerText.trim() : '';
           const controls = document.querySelectorAll(
-            'input, textarea, button, a, [role="button"], [contenteditable="true"]'
+            'input, textarea, button, select, iframe, a, [role="button"], [contenteditable]:not([contenteditable="false"])'
           ).length;
           return JSON.stringify({
             textLength: text.length,
@@ -41,7 +42,9 @@ internal object CollectorSiteLogin {
     """
     private const val AUTO_OPEN_LOGIN = """
         (() => {
-          if (window.__shikeLoginOpened) return false;
+          const focused = document.activeElement;
+          if (window.__shikeLoginOpened ||
+              focused?.matches('input, textarea, select, iframe') || focused?.isContentEditable) return false;
           const labels = new Set([
             '登录', '登录/注册', '立即登录', 'Sign in', 'Log in'
           ]);
@@ -93,7 +96,13 @@ internal object CollectorSiteLogin {
             notice.text = message
             notice.visibility = View.VISIBLE
         }
-        val web = WebView(activity).apply {
+        var webInteracted = false
+        val web = object : WebView(activity) {
+            override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) webInteracted = true
+                return super.dispatchTouchEvent(event)
+            }
+        }.apply {
             @Suppress("SetJavaScriptEnabled")
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
@@ -143,21 +152,23 @@ internal object CollectorSiteLogin {
                         view.isAttachedToWindow && generation == pageGeneration && view.url == url
                     if (site in AUTO_LOGIN_SITES && !url.contains("/login", ignoreCase = true)) {
                         view.postDelayed({
-                            if (isCurrentPage()) {
+                            if (isCurrentPage() && !webInteracted) {
                                 view.evaluateJavascript(AUTO_OPEN_LOGIN, null)
                             }
                         }, 1_500)
                         view.postDelayed({
-                            if (isCurrentPage()) {
+                            if (isCurrentPage() && !webInteracted) {
                                 view.evaluateJavascript(AUTO_OPEN_LOGIN, null)
                             }
                         }, 4_500)
                     }
                     view.postDelayed({
-                        if (!isCurrentPage()) return@postDelayed
+                        if (!isCurrentPage() || webInteracted) return@postDelayed
                         view.evaluateJavascript(RENDERED_STATE_CHECK) { result ->
                             val state = decodeRenderedState(result)
-                            if (isCurrentPage() && state != null && state.controls == 0 && state.textLength < 20) {
+                            if (isCurrentPage() && !webInteracted && state != null &&
+                                state.controls == 0 && state.textLength < 20
+                            ) {
                                 showNotice(
                                     "登录页暂时没有显示内容，请稍后重试或手动导入 Cookie。" +
                                         lastError.takeIf(String::isNotBlank)?.let { "\n诊断：$it" }.orEmpty()

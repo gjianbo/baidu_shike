@@ -1,8 +1,10 @@
 package com.hnwd.bdplayer
 
+import java.io.IOException
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -116,6 +118,76 @@ class QuarkDiskWriteLogicTest {
         assertTrue(quarkDeleteConfirmMessage("「a.txt」").contains("a.txt"))
         assertEquals("已删除 3 项", quarkDeleteSuccess(3))
         assertEquals("已移动 2 项到「根目录」", quarkMoveSuccess(2, "根目录"))
+    }
+
+    @Test
+    fun `同步删除直接完成`() {
+        awaitQuarkDelete(JSONObject("""{"finish":true}"""), { error("不应等待") }) {
+            error("不应查询任务")
+        }
+    }
+
+    @Test
+    fun `异步删除查询原任务直到完成`() {
+        var checks = 0
+        var pauses = 0
+        awaitQuarkDelete(JSONObject("""{"finish":false,"task_id":"delete-id"}"""), { pauses++ }) { taskId ->
+            assertEquals("delete-id", taskId)
+            JSONObject().put("status", if (checks++ == 0) 0 else 2)
+        }
+        assertEquals(2, checks)
+        assertEquals(1, pauses)
+    }
+
+    @Test
+    fun `未完成的删除查询到上限后仍报告处理中`() {
+        var checks = 0
+        assertThrows(QuarkMutationPending::class.java) {
+            awaitQuarkDelete(JSONObject("""{"task_id":"delete-id"}"""), {}) {
+                checks++
+                JSONObject().put("status", 0)
+            }
+        }
+        assertEquals(QUARK_TASK_ATTEMPTS, checks)
+    }
+
+    @Test
+    fun `删除任务在读取中断和空数据后继续查询`() {
+        var checks = 0
+        awaitQuarkDelete(JSONObject("""{"task_id":"delete-id"}"""), {}) {
+            when (checks++) {
+                0 -> throw IOException("Connection reset")
+                1 -> null
+                else -> JSONObject("""{"status":2}""")
+            }
+        }
+        assertEquals(3, checks)
+    }
+
+    @Test
+    fun `删除任务连续读取失败时保留处理中状态`() {
+        var checks = 0
+        assertThrows(QuarkMutationPending::class.java) {
+            awaitQuarkDelete(JSONObject("""{"task_id":"delete-id"}"""), {}) {
+                checks++
+                throw IOException("Connection reset")
+            }
+        }
+        assertEquals(2, checks)
+    }
+
+    @Test
+    fun `已结束但失败的删除不会返回成功`() {
+        assertThrows(IllegalStateException::class.java) {
+            awaitQuarkDelete(JSONObject("""{"finish":true,"success":false}"""), {}) {
+                error("不应查询任务")
+            }
+        }
+        assertThrows(IllegalStateException::class.java) {
+            awaitQuarkDelete(JSONObject("""{"task_id":"delete-id"}"""), {}) {
+                JSONObject("""{"status":2,"success":false}""")
+            }
+        }
     }
 
     @Test

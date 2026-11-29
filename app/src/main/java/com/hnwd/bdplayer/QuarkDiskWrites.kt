@@ -20,7 +20,7 @@ import org.json.JSONObject
  * 夸克网盘的批量删除 / 移动 / 分享。
  *
  * 与 [DiskMutationSection] 平行但完全独立：夸克是 fid + pdir_fid 模型、纯 Cookie 鉴权，
- * 写操作是独立端点且同步返回 data.finish，没有 bdstoken、path -> fs_id 核对与百度安全验证。
+ * 写操作走独立端点，没有 bdstoken、path -> fs_id 核对与百度安全验证。
  * 所以只复用 [WriteGuards] 的互斥语义、[DiskMutationHost] 的最小宿主能力，以及百度侧
  * 已经抽好的纯逻辑（删除标签 / 目录阻断 / 目录选择器按钮态 / 分享结果文案），不复用它的请求通道。
  *

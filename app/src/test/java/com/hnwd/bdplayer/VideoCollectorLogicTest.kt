@@ -72,6 +72,7 @@ class VideoCollectorLogicTest {
         val long = VideoCollectorLogic.parse("https://www.douyin.com/video/7123456789012345678?modal_id=1")
         assertEquals(VideoCollectorLogic.Platform.DOUYIN, long?.platform)
         assertEquals("7123456789012345678", long?.id)
+        assertEquals(long, VideoCollectorLogic.parse("https://www.iesdouyin.com/share/video/7123456789012345678/"))
 
         val short = VideoCollectorLogic.parse("8.86 复制打开抖音，看看 https://v.douyin.com/iRxyAbCd/ 的视频")
         assertEquals(VideoCollectorLogic.Platform.DOUYIN, short?.platform)

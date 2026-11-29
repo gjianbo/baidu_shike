@@ -1,5 +1,6 @@
 package com.hnwd.bdplayer
 
+import java.io.IOException
 import org.json.JSONObject
 
 /**
@@ -33,9 +34,42 @@ internal fun quarkShareTaskId(json: JSONObject): String =
 internal fun quarkShareId(json: JSONObject): String =
     json.optJSONObject("data")?.optString("share_id").orEmpty()
 
-/** 任务轮询上限与间隔：QuarkPanTool 实测需 500~1000ms 多次重试，这里取 10 次 × 500ms。 */
-internal const val QUARK_SHARE_TASK_ATTEMPTS = 10
-internal const val QUARK_SHARE_TASK_POLL_MS = 500L
+/** 任务轮询上限与间隔。 */
+internal const val QUARK_TASK_ATTEMPTS = 10
+internal const val QUARK_TASK_POLL_MS = 500L
+
+internal fun awaitQuarkDelete(
+    submitted: JSONObject,
+    pause: () -> Unit = { Thread.sleep(QUARK_TASK_POLL_MS) },
+    readTask: (String) -> JSONObject?,
+) {
+    if (submitted.optBoolean("finish")) {
+        requireQuarkDeleteSuccess(submitted)
+        return
+    }
+    val taskId = submitted.optString("task_id").takeIf { it.isNotBlank() && !submitted.isNull("task_id") }
+        ?: throw QuarkMutationPending()
+    var canRetryRead = true
+    repeat(QUARK_TASK_ATTEMPTS) { attempt ->
+        if (attempt > 0) pause()
+        val task = try {
+            readTask(taskId)
+        } catch (_: IOException) {
+            if (!canRetryRead) throw QuarkMutationPending()
+            canRetryRead = false
+            null
+        } ?: return@repeat
+        if (task.optInt("status", -1) == 2) {
+            requireQuarkDeleteSuccess(task)
+            return
+        }
+    }
+    throw QuarkMutationPending()
+}
+
+private fun requireQuarkDeleteSuccess(data: JSONObject) {
+    check(data.optBoolean("success", true)) { "夸克网盘删除失败，请刷新确认结果" }
+}
 
 internal fun quarkDeleteConfirmMessage(label: String): String =
     "确定从夸克网盘删除 $label 吗？删除目录时其内容会一并删除。"

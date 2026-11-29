@@ -203,9 +203,9 @@ internal class QuarkPersonalDrive private constructor(
         complete(post("file/move", mutationFiles(fids).put("to_pdir_fid", parent)))
     }
 
-    /** 批量删除：沿用同步 action_type=1 + finish 校验，避免异步任务下 UI 停在旧列表。 */
     fun deleteFiles(fids: List<String>) {
-        complete(post("file/delete", mutationFiles(fids)))
+        val submitted = post("file/delete", mutationFiles(fids))
+        awaitQuarkDelete(submitted) { taskId -> readTask(taskId).optJSONObject("data") }
     }
 
     /**
@@ -239,14 +239,17 @@ internal class QuarkPersonalDrive private constructor(
     }
 
     private fun pollShareId(taskId: String): String {
-        repeat(QUARK_SHARE_TASK_ATTEMPTS) {
-            val json = request(url("task", "task_id" to taskId, "retry_index" to "0"))
+        repeat(QUARK_TASK_ATTEMPTS) {
+            val json = readTask(taskId)
             val shareId = quarkShareId(json)
             if (shareId.isNotEmpty()) return shareId
-            Thread.sleep(QUARK_SHARE_TASK_POLL_MS)
+            Thread.sleep(QUARK_TASK_POLL_MS)
         }
         error("分享任务处理超时，请稍后在「我分享的」中查看")
     }
+
+    private fun readTask(taskId: String): JSONObject =
+        request(url("task", "task_id" to taskId, "retry_index" to "0"))
 
     private fun mutationFiles(fids: List<String>) = JSONObject().put("action_type", 1)
         .put("filelist", JSONArray().apply { fids.forEach { put(it) } })

@@ -31,6 +31,7 @@ internal object VideoCollectorLogic {
     private val BILIBILI_SHORT = Regex("""/[A-Za-z0-9]{4,32}""")
     private val X_STATUS = Regex("""^/(?:[A-Za-z0-9_]+|i/web)/status/(\d{5,25})(?:/|$)""")
     private val DOUYIN_VIDEO = Regex("""/video/(\d{8,25})""")
+    private val DOUYIN_SHARE_VIDEO = Regex("""/share/video/(\d{8,25})""")
     private val DOUYIN_SHORT = Regex("""v\.douyin\.com/([A-Za-z0-9_-]{4,40})""")
     private val XHS_NOTE = Regex("""/(?:explore|discovery/item)/([0-9a-fA-F]{16,32})""")
     private val XHS_SHORT = Regex("""/(?:(?:o|a|m)/)?([A-Za-z0-9_-]{4,40})""")
@@ -125,6 +126,10 @@ internal object VideoCollectorLogic {
                         val id = DOUYIN_SHORT.matchEntire("v.douyin.com${path.trimEnd('/')}")?.groupValues?.get(1)
                         if (id != null) return parsedOrNull(Platform.DOUYIN, id, "https://v.douyin.com/$id/", "抖音-$id")
                     }
+                }
+                "www.iesdouyin.com" -> {
+                    val id = DOUYIN_SHARE_VIDEO.matchEntire(path.trimEnd('/'))?.groupValues?.get(1) ?: continue
+                    return parsedOrNull(Platform.DOUYIN, id, "https://www.douyin.com/video/$id", "抖音-$id")
                 }
             }
         }

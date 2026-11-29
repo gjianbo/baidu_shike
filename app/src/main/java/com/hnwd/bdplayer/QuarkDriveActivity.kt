@@ -345,7 +345,7 @@ class QuarkDriveActivity : AppCompatActivity() {
             AlertDialog.Builder(this).setTitle("删除「${file.name}」？")
                 .setMessage(if (file.directory) "目录及其内容将一起删除。" else "请确认要删除这个文件。")
                 .setNegativeButton("取消", null)
-                .setPositiveButton("删除") { _, _ -> mutate { it.delete(file) } }.show()
+                .setPositiveButton("删除") { _, _ -> mutate("正在删除…") { it.delete(file) } }.show()
         }
         AlertDialog.Builder(this).setTitle(file.name)
             .setItems(actions.map { it.first }.toTypedArray()) { _, index -> actions[index].second() }.show()
@@ -361,8 +361,8 @@ class QuarkDriveActivity : AppCompatActivity() {
             .setPositiveButton("移动") { _, _ -> mutate { it.move(file, target) } }.show()
     }
 
-    private fun mutate(write: (QuarkPersonalDrive) -> Unit) {
-        request("正在提交操作…", write) {
+    private fun mutate(loading: String = "正在提交操作…", write: (QuarkPersonalDrive) -> Unit) {
+        request(loading, write) {
             moveSource = null
             toast("操作成功")
             loadPage(reset = true)
