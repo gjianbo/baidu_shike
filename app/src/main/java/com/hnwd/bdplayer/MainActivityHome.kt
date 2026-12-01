@@ -597,8 +597,9 @@ internal fun MainActivity.checkGroupUpdates(
 /**
  * 最近更新条目的长按菜单。
  *
- * 「跳到所在目录」直接复用 [openFavoriteDirectory]：首页监控读的就是来源第一层，
- * 所以「所在目录」等于该来源本身，不需要自己拼导航栈。
+ * 「跳到所在目录」按条目自己的 path 算父目录再进去，不是无脑回到来源根 ——
+ * 群组与百度目录来源的 path 是完整路径，深层文件也能精确落到所在文件夹；
+ * 夸克条目只存文件名，取不到父目录时才回落到来源根。
  * 群组条目多给一个「转存到网盘」，因为它不在任何网盘目录里。
  */
 private fun MainActivity.showRecentEntryActions(
@@ -625,7 +626,7 @@ private fun MainActivity.showRecentEntryActions(
         onSelect = { choice ->
             when (choice.tag) {
                 "open" -> openEntry(entry, playback, currentPlaybackListKey())
-                "jump" -> source?.let { openFavoriteDirectory(it) }
+                "jump" -> jumpToEntryFolder(entry, source)
                 "download" -> downloads.start(listOf(entry))
                 "transfer" -> diskWrites.promptTransfer(listOf(entry))
                 "star" -> {
@@ -636,6 +637,30 @@ private fun MainActivity.showRecentEntryActions(
             }
         },
     )
+}
+
+
+/**
+ * 跳到条目所在的文件夹。
+ *
+ * 优先用 `entry.path` 的父目录构造一层目录 entry 交给 [openSourceDirectory] —— 列目录只需要
+ * 最后一层的 path，不必回放整条导航栈。path 只有文件名（夸克条目）或已经在根下时，
+ * 退回打开来源本身。
+ */
+private fun MainActivity.jumpToEntryFolder(entry: PanEntry, source: ShareSource?) {
+    val parentPath = entry.path.substringBeforeLast('/', "").trimEnd('/')
+    val canLocate = source != null && parentPath.isNotEmpty() && parentPath != entry.path
+    if (!canLocate) {
+        source?.let { openFavoriteDirectory(it) }
+        return
+    }
+    val folder = entry.copy(
+        name = parentPath.substringAfterLast('/').ifEmpty { source!!.name },
+        path = parentPath,
+        directory = true,
+        fileId = "",
+    )
+    openSourceDirectory(folder)
 }
 
 
