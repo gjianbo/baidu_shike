@@ -24,18 +24,6 @@ internal class Favorites(private val preferences: SharedPreferences) {
 
     fun has(entry: PanEntry): Boolean = all().any { same(it, entry) }
 
-    fun toggle(entry: PanEntry): Boolean {
-        val items = all().toMutableList()
-        val index = items.indexOfFirst { same(it, entry) }
-        if (index >= 0) {
-            items.removeAt(index)
-        } else {
-            items.add(0, entry)
-        }
-        save(items)
-        return index < 0
-    }
-
     /** v0.2 批量收藏：返回新增数量（已存在的不重复添加）。 */
     fun addAll(entries: List<PanEntry>): Int {
         val items = all().toMutableList()

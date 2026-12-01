@@ -32,7 +32,10 @@ internal fun MainActivity.restoreNavigationState(state: Bundle?) {
     screen = restored
     addressBookOpen = restored == Screen.GROUPS && state.getBoolean("address_book_open")
     favoritesOriginAddressBook = state.getBoolean("favorites_origin_address_book")
-    favoriteFolderOpen = state.getBoolean("favorite_folder_open")
+    if (restored == Screen.DISK || restored == Screen.GROUPS) {
+        val legacyRootDepth = if (state.getBoolean("favorite_folder_open")) 1 else -1
+        favoriteFolderRootDepth = state.getInt("favorite_folder_root_depth", legacyRootDepth).takeIf { it >= 0 }
+    }
     homeSourceLibraryOpen = restored == Screen.GROUPS && state.getBoolean("home_source_library_open")
     favoritesScrollY = state.getInt("favorites_scroll")
     favoriteTab = runCatching { FavoriteTab.valueOf(state.getString("favorite_tab").orEmpty()) }
@@ -54,17 +57,21 @@ internal fun MainActivity.restoreNavigationState(state: Bundle?) {
 
 internal fun MainActivity.showScreen(target: Screen) {
     clearSelectionIfActive()
-    if (screen == target) {
+    val browsingFavorite = favoriteFolderRootDepth != null
+    if (screen == target && !browsingFavorite) {
         contentScroll.scrollTo(0, 0)
         refresh()
         return
     }
-    if (screen != Screen.FAVORITES) {
+    if (browsingFavorite && target == Screen.FAVORITES) {
+        tabScroll[Screen.FAVORITES] = favoritesScrollY
+    }
+    if (screen != Screen.FAVORITES && !browsingFavorite) {
         tabFolders[screen] = folders.toList()
         tabScroll[screen] = contentScroll.scrollY
     }
     screen = target
-    favoriteFolderOpen = false
+    favoriteFolderRootDepth = null
     homeSourceLibraryOpen = false
     if (target != Screen.GROUPS) addressBookOpen = false
     recent = target == Screen.HOME
@@ -84,6 +91,10 @@ internal fun MainActivity.showScreen(target: Screen) {
 
 internal fun MainActivity.openFavorites() {
     if (screen == Screen.FAVORITES) return
+    if (favoriteFolderRootDepth != null) {
+        showScreen(Screen.FAVORITES)
+        return
+    }
     // 从哪进来就回哪：设置页点夸克网盘也会跳收藏（目录管理统一在那里），
     // 返回时应该回到设置而不是被丢到首页。
     favoritesOrigin = screen
@@ -123,7 +134,11 @@ internal val navScreens = listOf(Screen.HOME, Screen.DISK, Screen.FAVORITES, Scr
 
 internal fun MainActivity.updateNav() {
     val screens = navScreens
-    val active = screens.indexOf(if (screen == Screen.GROUPS) Screen.DISK else screen)
+    val active = screens.indexOf(when {
+        favoriteFolderRootDepth != null -> Screen.FAVORITES
+        screen == Screen.GROUPS -> Screen.DISK
+        else -> screen
+    })
     val titles = listOf("首页", "网盘", "收藏", "设置")
     val icons = listOf(R.drawable.ic_home, R.drawable.ic_cloud, R.drawable.ic_star, R.drawable.ic_settings)
     navRoots.forEachIndexed { index, root ->
@@ -166,6 +181,8 @@ internal fun MainActivity.updateNav() {
     val gridSelection = selectionMode && (screen == Screen.DISK || screen == Screen.GROUPS)
     shell.findViewById<View>(R.id.titleRow).visibility =
         if (gridSelection) View.GONE else View.VISIBLE
+    shell.findViewById<View>(R.id.sourceRow).visibility =
+        if (gridSelection) View.GONE else View.VISIBLE
     sourceButton.visibility = if (screen == Screen.GROUPS && !addressBookOpen && !isBaiduAddressSource(gid)) View.VISIBLE else View.GONE
     btnBack.visibility = if (screen == Screen.GROUPS || (browsing && folders.isNotEmpty()))
         View.VISIBLE else View.GONE
@@ -175,7 +192,6 @@ internal fun MainActivity.updateNav() {
     setSegmentActive(sections.findViewById(R.id.driveContacts), screen == Screen.GROUPS)
     updateHomeColumns()
     appSub.visibility = when {
-        gridSelection -> View.GONE
         isHomeRoot() -> View.GONE
         // 路径里已经有层级，不再写「第 N 级目录」。
         inFolder -> View.GONE
@@ -184,8 +200,7 @@ internal fun MainActivity.updateNav() {
         screen == Screen.GROUPS -> View.VISIBLE
         else -> View.GONE
     }
-    // 首页根层也放刷新：它展示的就是某个目录的内容，requestBrowseRefresh() 已支持（走 startHomeCheck）。
-    refreshButton.visibility = if (browsing && !addressBookOpen) View.VISIBLE else View.GONE
+    refreshButton.visibility = if (browsing && !addressBookOpen && !isHomeRoot()) View.VISIBLE else View.GONE
     searchButton.visibility = if (browsing && hasActiveSession(SourceProvider.BAIDU)) View.VISIBLE else View.GONE
     if (fabReady()) {
         val diskManage = screen == Screen.DISK && hasActiveSession() && !selectionMode
@@ -479,7 +494,7 @@ internal fun MainActivity.updateWindowLayout() {
     }
     // 横向滚动条的内边距只留在滚动层一级：外层再垫一层会让筛选/面包屑比标题多缩进一个 page_pad
     listOf(
-        shell.findViewById<View>(R.id.titleRow), appSub, historyPanel, sectionRow,
+        shell.findViewById<View>(R.id.titleRow), shell.findViewById<View>(R.id.sourceRow), historyPanel, sectionRow,
         shell.findViewById<View>(R.id.filterScroll), crumbsScroll,
         shell.findViewById<View>(R.id.batchBar), status, content,
     ).forEach { it.setPaddingRelative(pagePad, it.paddingTop, pagePad, it.paddingBottom) }
@@ -599,7 +614,7 @@ internal fun MainActivity.renderBatchBar() {
         val browseVisibility = if (gridSel) View.GONE else View.VISIBLE
         shell.findViewById<View>(R.id.brandRow).visibility = browseVisibility
         shell.findViewById<View>(R.id.titleRow).visibility = browseVisibility
-        appSub.visibility = browseVisibility
+        shell.findViewById<View>(R.id.sourceRow).visibility = browseVisibility
         sectionRow.visibility = if (!gridSel && hasActiveSession()) View.VISIBLE else View.GONE
         // 多选时顶部只留 selection bar，分段控件一起收起。
         shell.findViewById<View>(R.id.driveSections).visibility =
@@ -628,7 +643,7 @@ internal fun MainActivity.renderBatchBar() {
         filterCount.visibility = View.GONE
         btnSortIcon.visibility = View.GONE
         btnFilterIcon.visibility = View.GONE
-        val allStarred = entries.isNotEmpty() && entries.all { favorites.has(it) }
+        val allStarred = entries.isNotEmpty() && entries.all(::isEntryFavorite)
         batchFav.text = if (allStarred) "取消收藏" else "收藏"
         batchAll.text = if (allSelected) "取消全选" else "全选"
     } else {

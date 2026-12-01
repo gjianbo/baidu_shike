@@ -161,47 +161,6 @@
             android:textSize="12sp"
             android:textStyle="bold"
             android:visibility="gone" />
-
-        <LinearLayout
-            android:id="@+id/btnBrowse"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:minHeight="36dp"
-            android:layout_marginStart="8dp"
-            android:background="@drawable/bg_source_chip"
-            android:clickable="true"
-            android:focusable="true"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingLeft="10dp"
-            android:paddingRight="8dp">
-
-            <ImageView
-                android:layout_width="16dp"
-                android:layout_height="16dp"
-                android:importantForAccessibility="no"
-                android:src="@drawable/ic_folder" />
-
-            <TextView
-                android:id="@+id/sourceName"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:maxWidth="116dp"
-                android:ellipsize="end"
-                android:singleLine="true"
-                android:text="选择文件库"
-                android:textColor="@color/ink2"
-                android:textSize="12.5sp"
-                android:textStyle="bold" />
-
-            <ImageView
-                android:layout_width="14dp"
-                android:layout_height="14dp"
-                android:layout_marginStart="2dp"
-                android:importantForAccessibility="no"
-                android:src="@drawable/ic_chevron_down" />
-        </LinearLayout>
     </LinearLayout>
 
     <LinearLayout
@@ -280,15 +239,65 @@
             android:textStyle="bold" />
     </LinearLayout>
 
-    <TextView
-        android:id="@+id/appSub"
+    <LinearLayout
+        android:id="@+id/sourceRow"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:gravity="end|center_vertical"
+        android:orientation="horizontal"
         android:paddingStart="@dimen/page_pad"
-        android:paddingEnd="@dimen/page_pad"
-        android:maxLines="2"
-        android:textColor="@color/ink3"
-        android:textSize="11.5sp" />
+        android:paddingEnd="@dimen/page_pad">
+
+        <TextView
+            android:id="@+id/appSub"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:maxLines="2"
+            android:textColor="@color/ink3"
+            android:textSize="11.5sp" />
+
+        <LinearLayout
+            android:id="@+id/btnBrowse"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minHeight="36dp"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/bg_source_chip"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingLeft="10dp"
+            android:paddingRight="8dp">
+
+            <ImageView
+                android:layout_width="16dp"
+                android:layout_height="16dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_folder" />
+
+            <TextView
+                android:id="@+id/sourceName"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:maxWidth="116dp"
+                android:ellipsize="end"
+                android:singleLine="true"
+                android:text="选择文件库"
+                android:textColor="@color/ink2"
+                android:textSize="12.5sp"
+                android:textStyle="bold" />
+
+            <ImageView
+                android:layout_width="14dp"
+                android:layout_height="14dp"
+                android:layout_marginStart="2dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_chevron_down" />
+        </LinearLayout>
+    </LinearLayout>
 
     <include layout="@layout/view_file_selection_bar" />
 

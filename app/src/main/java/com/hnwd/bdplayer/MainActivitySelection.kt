@@ -18,7 +18,10 @@ internal fun MainActivity.openFolderTrail(group: String, trail: List<PanEntry>) 
     if (screen == Screen.GROUPS && trail.take(folders.size).map(::entryKey) == folders.map(::entryKey) && trail.size > folders.size) {
         rememberFolderPosition()
     }
-    if (screen != Screen.GROUPS) folderPositionsByScreen.remove(Screen.GROUPS)
+    if (screen != Screen.GROUPS) {
+        folderPositionsByScreen.remove(Screen.GROUPS)
+        favoriteFolderRootDepth = null
+    }
     screen = Screen.GROUPS
     addressBookOpen = false
     homeSourceLibraryOpen = false
@@ -39,9 +42,8 @@ internal fun MainActivity.rememberFolderPosition() {
 
 internal fun MainActivity.returnToFolder(depth: Int) {
     clearSelectionIfActive()
-    if (depth == 0 && favoriteFolderOpen) {
-        folders.clear()
-        tabScroll[Screen.FAVORITES] = favoritesScrollY
+    val favoriteRootDepth = favoriteFolderRootDepth
+    if (favoriteRootDepth != null && depth < favoriteRootDepth) {
         showScreen(Screen.FAVORITES)
         return
     }
@@ -122,15 +124,16 @@ internal fun MainActivity.batchFavoriteSelected() {
         toast("请先选择条目")
         return
     }
-    val allStarred = entries.all { favorites.has(it) }
+    val allStarred = entries.all(::isEntryFavorite)
+    val oldHome = homeMonitorId
+    setEntriesFavorite(entries, starred = !allStarred)
     if (allStarred) {
-        favorites.removeAll(entries)
         toast("已取消收藏 ${entries.size} 项")
     } else {
-        favorites.addAll(entries)
         toast("已收藏 ${entries.size} 项")
     }
     exitSelection()
+    if (screen == Screen.HOME && oldHome != homeMonitorId) refresh()
 }
 
 
@@ -204,7 +207,7 @@ internal fun MainActivity.diskSelectionActions(entries: List<PanEntry>): List<Ac
             add(ActionGridItem("重命名", R.drawable.ic_rename) { quarkWrites.promptRename(single) })
         }
     }
-    val allStarred = entries.all { favorites.has(it) }
+    val allStarred = entries.all(::isEntryFavorite)
     add(ActionGridItem(if (allStarred) "取消收藏" else "收藏", if (allStarred) R.drawable.ic_star_filled else R.drawable.ic_star) {
         batchFavoriteSelected()
     })
@@ -247,7 +250,7 @@ internal fun MainActivity.groupSelectionActions(entries: List<PanEntry>): List<A
     if (groupTransferBatches(entries).isNotEmpty()) {
         add(ActionGridItem("转存", R.drawable.ic_cloud) { diskWrites.promptTransfer(entries) })
     }
-    val allStarred = entries.all { favorites.has(it) }
+    val allStarred = entries.all(::isEntryFavorite)
     add(ActionGridItem(
         if (allStarred) "取消收藏" else "收藏",
         if (allStarred) R.drawable.ic_star_filled else R.drawable.ic_star,
@@ -278,7 +281,7 @@ internal fun MainActivity.showEntryActions(entry: PanEntry, entries: List<PanEnt
     if (!entry.directory) {
         choices += SheetChoice("下载", meta = "保存到本机「下载 / 拾课」", tag = "download")
     }
-    choices += SheetChoice(if (favorites.has(entry)) "取消收藏" else "收藏", tag = "favorite")
+    choices += SheetChoice(if (isEntryFavorite(entry)) "取消收藏" else "收藏", tag = "favorite")
     choices += SheetChoice("详情", tag = "detail")
 
     showChoiceSheet(
@@ -364,11 +367,13 @@ internal fun MainActivity.toggleFavorite(entry: PanEntry): Boolean {
         toast("请先登录百度网盘")
         return false
     }
-    val starred = favorites.toggle(entry)
-    if (starred && entry.directory && entry.isDisk) registerStarredFolder(entry)
+    val starred = !isEntryFavorite(entry)
+    val oldHome = homeMonitorId
+    setEntriesFavorite(listOf(entry), starred)
     if (screen == Screen.FAVORITES) {
-        content.removeAllViews()
-        renderFavorites()
+        refreshFavoritesPage()
+    } else if (screen == Screen.HOME && oldHome != homeMonitorId) {
+        refresh()
     } else {
         content.findViewWithTag<ImageView>(favoriteTag(entry))?.let { paintFavorite(it, starred) }
     }
@@ -378,9 +383,13 @@ internal fun MainActivity.toggleFavorite(entry: PanEntry): Boolean {
             com.google.android.material.snackbar.Snackbar.LENGTH_LONG)
             .setAction("撤销") {
                 if (account == AccountScope.current && hasVerifiedAccount()) {
-                    favorites.addAll(listOf(entry))
-                    if (screen == Screen.FAVORITES) refreshFavoritesPage()
-                    else content.findViewWithTag<ImageView>(favoriteTag(entry))?.let { paintFavorite(it, true) }
+                    val homeBeforeUndo = homeMonitorId
+                    setEntriesFavorite(listOf(entry), starred = true)
+                    when {
+                        screen == Screen.FAVORITES -> refreshFavoritesPage()
+                        screen == Screen.HOME && homeBeforeUndo != homeMonitorId -> refresh()
+                        else -> content.findViewWithTag<ImageView>(favoriteTag(entry))?.let { paintFavorite(it, true) }
+                    }
                 }
             }
             .show()

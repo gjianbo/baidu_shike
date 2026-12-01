@@ -136,6 +136,7 @@ internal fun MainActivity.openPersonalDrive() {
 
 internal fun MainActivity.backFromDriveSource() {
     when {
+        favoriteFolderRootDepth != null -> showScreen(Screen.FAVORITES)
         homeSourceLibraryOpen -> showScreen(Screen.HOME)
         !addressBookOpen && isBaiduAddressSource(gid) -> openAddressBook()
         else -> openPersonalDrive()
@@ -377,10 +378,13 @@ private fun MainActivity.chooseDirectorySources(providers: Set<SourceProvider>) 
                 if (!sameAccount() || isFinishing || isDestroyed ||
                     screen != origin || folders != originFolders) return@confirm
                 val picked = selected.mapNotNull { it.tag as? ShareSource }
-                val retained = shareSources().filterNot {
-                    it.provider in loaded && sourceKindOf(it.id) == SourceKind.DIRECTORY
+                val existing = shareSources()
+                val retained = existing.filterNot {
+                    it.provider in loaded && inferSourceKind(it.id, it.provider) == SourceKind.DIRECTORY
                 }
-                savePickedSources(retained + picked, picked, originIsHome)
+                val updated = retained + picked
+                clearRemovedDirectoryStars(existing.map { it.id }.toSet() - updated.map { it.id }.toSet())
+                savePickedSources(updated, picked, originIsHome)
                 toast("已保存 ${picked.size} 个网盘目录")
             },
         )
@@ -688,6 +692,7 @@ internal fun MainActivity.activateGroup(group: String, returnFromWeb: Boolean = 
     val changed = group != gid
     setActiveGroup(group)
     if (returnFromWeb) {
+        favoriteFolderRootDepth = null
         tabFolders.remove(Screen.GROUPS)
         tabScroll.remove(Screen.GROUPS)
         folderPositionsByScreen.remove(Screen.GROUPS)

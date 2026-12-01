@@ -1,6 +1,7 @@
 package com.hnwd.bdplayer
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -16,6 +17,25 @@ class FavoriteCatalogLogicTest {
     private val quarkDir = ShareSource(
         "quark:abcd1234", "摄影课程", provider = SourceProvider.QUARK, kind = SourceKind.DIRECTORY,
     )
+
+    @Test
+    fun `百度网盘和关注目录中的同一文件夹使用同一个收藏来源`() {
+        val disk = PanEntry("", "", "", "123", "2026", "/课程资料/2026/", "", true, EntryOrigin.DISK)
+        val monitored = disk.copy(gid = directorySourceId("/课程资料"), origin = EntryOrigin.GROUP)
+        assertEquals(baiduDir.id, disk.favoriteDirectorySourceId())
+        assertEquals(baiduDir.id, monitored.favoriteDirectorySourceId())
+        assertNull(disk.copy(directory = false).favoriteDirectorySourceId())
+        assertNull(monitored.copy(gid = group.id).favoriteDirectorySourceId())
+    }
+
+    @Test
+    fun `夸克目录用文件夹 ID 对齐网盘和首页条目`() {
+        val disk = PanEntry(DISK_SOURCE_ID, "", "", "abcd1234", "摄影课程", "/摄影课程", "", true, EntryOrigin.DISK)
+        val monitored = disk.copy(gid = "quark:parent", path = disk.name, origin = EntryOrigin.GROUP)
+        assertEquals(quarkDir.id, disk.favoriteDirectorySourceId())
+        assertEquals(quarkDir.id, monitored.favoriteDirectorySourceId())
+        assertNull(disk.copy(fileId = "").favoriteDirectorySourceId())
+    }
 
     @Test
     fun `联系人不出现在收藏目录里`() {

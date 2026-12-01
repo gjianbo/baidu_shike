@@ -9,6 +9,17 @@ package com.hnwd.bdplayer
 
 internal enum class FavoriteTab { DIRECTORY, FILE }
 
+internal fun PanEntry.favoriteDirectorySourceId(): String? {
+    if (!directory) return null
+    if (provider == SourceProvider.QUARK) {
+        return fileId.takeIf { it.isNotBlank() && it != QuarkPersonalDrive.ROOT }
+            ?.let { qualifySourceId(provider, it) }
+    }
+    if (!isDisk && !isDirectorySource(gid)) return null
+    val directoryPath = path.trimEnd('/')
+    return directoryPath.takeIf { it.startsWith('/') }?.let(::directorySourceId)
+}
+
 /** 收藏的目录：排除联系人，按 id 去重，保持来源原有顺序。 */
 internal fun favoriteDirectories(sources: List<ShareSource>): List<ShareSource> =
     sources.distinctBy { it.id }

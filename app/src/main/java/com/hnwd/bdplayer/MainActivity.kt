@@ -351,7 +351,8 @@ class MainActivity : AppCompatActivity() {
     internal var favoritesOrigin = Screen.HOME
     internal var favoriteTab: FavoriteTab = FavoriteTab.DIRECTORY
     internal var favoritesOriginAddressBook = false
-    internal var favoriteFolderOpen = false
+    /** 收藏目录在当前面包屑中的深度，从这一层再返回会回到收藏列表。 */
+    internal var favoriteFolderRootDepth: Int? = null
     internal var homeSourceLibraryOpen = false
     internal var favoritesScrollY = 0
     internal var addressBookOpen = false
@@ -750,7 +751,7 @@ class MainActivity : AppCompatActivity() {
         outState.putString(STATE_SCREEN, screen.name)
         outState.putBoolean("address_book_open", addressBookOpen)
         outState.putBoolean("favorites_origin_address_book", favoritesOriginAddressBook)
-        outState.putBoolean("favorite_folder_open", favoriteFolderOpen)
+        favoriteFolderRootDepth?.let { outState.putInt("favorite_folder_root_depth", it) }
         outState.putBoolean("home_source_library_open", homeSourceLibraryOpen)
         outState.putInt("favorites_scroll", favoritesScrollY)
         outState.putString("favorite_tab", favoriteTab.name)

@@ -254,7 +254,7 @@ internal fun MainActivity.applyDiskProvider(target: SourceProvider) {
     setDiskProvider(target)
     tabFolders.remove(Screen.DISK)
     tabScroll.remove(Screen.DISK)
-    if (screen != Screen.DISK) {
+    if (screen != Screen.DISK || favoriteFolderRootDepth != null) {
         showScreen(Screen.DISK)
         return
     }
@@ -769,6 +769,7 @@ internal fun MainActivity.probeAccount(onDone: (Boolean, Boolean) -> Unit) {
                     tabFolders.clear()
                     tabScroll.clear()
                     favoritesOrigin = Screen.HOME
+                    favoriteFolderRootDepth = null
                     screen = Screen.HOME
                     recent = true
                     bdstoken = ""

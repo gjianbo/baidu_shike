@@ -482,21 +482,26 @@ internal fun MainActivity.addCourseRows(
     playbackEntries: List<PanEntry> = entries,
 ) {
     val favoriteKeys = favorites.all().map(::entryKey).toSet()
+    val favoriteDirectories = favoriteDirectorySourceIds()
     val sourceNames = if (screen == Screen.FAVORITES) {
         shareSources().associate { it.id to it.name }
     } else {
         emptyMap()
     }
+    fun fileRow(entry: PanEntry): View {
+        val starred = entryKey(entry) in favoriteKeys || entry.favoriteDirectorySourceId() in favoriteDirectories
+        return courseRow(entry, entries, playbackEntries, transferred, starred, sourceNames)
+    }
     // 首页监控列表只有几条，平板上单列撑满；网盘与来源页才用双列网格。
     if (!hasWideWindow || screen == Screen.HOME) {
-        entries.forEach { container.addView(courseRow(it, entries, playbackEntries, transferred, favoriteKeys, sourceNames)) }
+        entries.forEach { container.addView(fileRow(it)) }
     } else {
         entries.chunked(2).forEach { pair ->
             val line = row()
             pair.forEachIndexed { index, entry ->
                 val params = LinearLayout.LayoutParams(0, -2, 1f)
                 if (index == 0 && pair.size == 2) params.rightMargin = dp(8)
-                line.addView(courseRow(entry, entries, playbackEntries, transferred, favoriteKeys, sourceNames), params)
+                line.addView(fileRow(entry), params)
             }
             if (pair.size == 1) line.addView(View(this), LinearLayout.LayoutParams(0, -2, 1f))
             container.addView(line)
@@ -525,7 +530,7 @@ private fun MainActivity.courseRow(
     entries: List<PanEntry>,
     playbackEntries: List<PanEntry>,
     transferred: Set<String>,
-    favoriteKeys: Set<String>,
+    starred: Boolean,
     sourceNames: Map<String, String>,
 ): View {
     val format = formatOf(entry)
@@ -569,7 +574,7 @@ private fun MainActivity.courseRow(
     val side = row.findViewById<ImageView>(R.id.itemSide)
     side.visibility = if (selectionMode && (screen == Screen.DISK || screen == Screen.GROUPS)) View.GONE else View.VISIBLE
     side.tag = favoriteTag(entry)
-    paintFavorite(side, entryKey(entry) in favoriteKeys)
+    paintFavorite(side, starred)
     side.setOnClickListener { toggleFavorite(entry) }
     val mark = progressMark(entry)
     if (mark != null) {

@@ -39,7 +39,11 @@ internal fun MainActivity.openSourceDirectory(entry: PanEntry) {
         entry.isDisk -> Screen.DISK
         else -> Screen.GROUPS
     }
-    if (entry.isDisk && diskProvider != entry.provider) setDiskProvider(entry.provider)
+    if (entry.isDisk && diskProvider != entry.provider) {
+        setDiskProvider(entry.provider)
+        tabFolders.remove(Screen.DISK)
+        tabScroll.remove(Screen.DISK)
+    }
     if (!entry.isDisk) {
         if (shareSources().none { it.id == entry.gid }) {
             toast("共享来源已移除，请重新关联")
@@ -48,11 +52,15 @@ internal fun MainActivity.openSourceDirectory(entry: PanEntry) {
         if (entry.gid != gid) setActiveGroup(entry.gid)
     }
     homeSourceLibraryOpen = false
-    favoriteFolderOpen = screen == Screen.FAVORITES
-    if (favoriteFolderOpen) favoritesScrollY = contentScroll.scrollY
+    if (screen == Screen.FAVORITES) {
+        favoriteFolderRootDepth = 1
+        favoritesScrollY = contentScroll.scrollY
+    }
     addressBookOpen = false
-    tabFolders[target] = listOf(entry)
-    tabScroll[target] = 0
+    if (favoriteFolderRootDepth == null) {
+        tabFolders[target] = listOf(entry)
+        tabScroll[target] = 0
+    }
     screen = target
     recent = false
     transferredOnly = false
@@ -79,20 +87,13 @@ private fun MainActivity.homeMonitors(): List<ShareSource> =
  * 首页的「当前目录」只从来源里取，而星标只是本机书签 —— 用户收藏了目录却读不到内容，
  * 就是这两套东西没打通。收藏即关注，登记后它既能进目录页签，也能被首页选到。
  */
-internal fun MainActivity.registerStarredFolder(entry: PanEntry) {
-    val path = entry.path.trimEnd('/')
-    if (path.isEmpty() || path == "/" || path == entry.name) return
-    // 百度目录来源用「dir-<urlencode(path)>」，夸克目录来源用 fid —— 两个网盘列目录的参数不同。
-    val rawId = if (entry.provider == SourceProvider.QUARK) {
-        entry.fileId.takeIf { it.isNotEmpty() } ?: return
-    } else {
-        directorySourceId(path)
-    }
-    val id = qualifySourceId(entry.provider, rawId)
+private fun MainActivity.registerStarredFolder(entry: PanEntry) {
+    val id = entry.favoriteDirectorySourceId() ?: return
     val sources = shareSources()
-    // 老数据的 id 可能不带 provider 前缀（dir-… vs baidu:dir-…），按 rawId 判重才不会重复登记。
-    if (sources.any { it.provider == entry.provider && rawSourceId(it.id) == rawId }) return
-    val directoryCount = sources.count { inferSourceKind(it.id, it.provider) == SourceKind.DIRECTORY }
+    if (sources.any { it.id == id }) return
+    val directoryCount = sources.count {
+        it.provider == entry.provider && inferSourceKind(it.id, it.provider) == SourceKind.DIRECTORY
+    }
     val limit = if (entry.provider == SourceProvider.QUARK) QUARK_DIRECTORY_LIMIT else MAX_BAIDU_DIR_SOURCES
     if (directoryCount >= limit) return
     saveShareSources(
@@ -101,18 +102,36 @@ internal fun MainActivity.registerStarredFolder(entry: PanEntry) {
             name = entry.name,
             provider = entry.provider,
             kind = SourceKind.DIRECTORY,
-            path = path,
+            path = entry.path.trimEnd('/'),
         ),
         gid,
     )
     // 首页还没有目录就直接用它，省掉再点一次「切换」。
-    if (homeMonitorId.isEmpty()) {
-        homeMonitorId = id
-        getSharedPreferences("account_scope", Context.MODE_PRIVATE)
-            .edit { putString(AccountScope.key("home_monitor_id"), id) }
+    if (homeMonitorId.isEmpty()) applyHomeMonitor(id)
+}
+
+internal fun MainActivity.favoriteDirectorySourceIds(): Set<String> = shareSources()
+    .filter { inferSourceKind(it.id, it.provider) == SourceKind.DIRECTORY }
+    .mapTo(mutableSetOf()) { it.id }
+
+internal fun MainActivity.isEntryFavorite(entry: PanEntry): Boolean =
+    favorites.has(entry) || entry.favoriteDirectorySourceId()?.let { it in favoriteDirectorySourceIds() } == true
+
+internal fun MainActivity.setEntriesFavorite(entries: List<PanEntry>, starred: Boolean) {
+    if (starred) {
+        entries.forEach { registerStarredFolder(it) }
+        val registered = favoriteDirectorySourceIds()
+        favorites.addAll(entries.filterNot { it.favoriteDirectorySourceId() in registered })
+    } else {
+        favorites.removeAll(entries)
+        removeFavoriteSources(entries.mapNotNull { it.favoriteDirectorySourceId() }.toSet())
     }
 }
 
+internal fun MainActivity.clearRemovedDirectoryStars(sourceIds: Set<String>) {
+    if (sourceIds.isEmpty()) return
+    favorites.removeAll(favorites.all().filter { it.favoriteDirectorySourceId() in sourceIds })
+}
 
 internal fun MainActivity.syncHomeMonitor() {
     val prefs = getSharedPreferences("account_scope", Context.MODE_PRIVATE)
@@ -131,7 +150,7 @@ internal fun MainActivity.syncHomeMonitor() {
         ?.let { broken -> saveShareSources(shareSources() - broken.toSet(), gid) }
     // 星标过的网盘文件夹都要登记成目录来源（内部按 id 判重，幂等），
     // 不能只在「一个来源都没有」时才补 —— 少一个就会在切换列表里消失。
-    favorites.all().filter { it.directory && it.isDisk }.forEach { registerStarredFolder(it) }
+    favorites.all().forEach { registerStarredFolder(it) }
     val monitors = homeMonitors()
     val selected = pickHomeMonitor(monitors, saved, gid) { hasActiveSession(it) }
     val next = selected?.id.orEmpty()
@@ -616,7 +635,7 @@ private fun MainActivity.showRecentEntryActions(
     pool: List<PanEntry>,
 ) {
     val source = shareSources().firstOrNull { it.id == sourceId }
-    val starred = favorites.has(entry)
+    val starred = isEntryFavorite(entry)
     val choices = buildList {
         add(SheetChoice("打开", meta = if (entry.directory) "进入文件夹" else "", tag = "open"))
         if (source != null) add(SheetChoice("跳到所在目录", meta = source.name, tag = "jump"))
@@ -693,6 +712,10 @@ private fun MainActivity.jumpToEntryFolder(
     // 兜底：同来源就停在当前目录栈，否则回来源根。
     if (source.id == gid || source.id == homeMonitorId) {
         val target = if (entry.isDisk) Screen.DISK else Screen.GROUPS
+        if (screen == target && favoriteFolderRootDepth != null) {
+            refresh()
+            return
+        }
         if (entry.isDisk && diskProvider != entry.provider) setDiskProvider(entry.provider)
         tabFolders[target] = folders.toList()
         tabScroll[target] = contentScroll.scrollY
@@ -758,7 +781,7 @@ private fun MainActivity.showHomeUpdates(key: String, source: String) {
                     cell.findViewById<TextView>(R.id.recentSource).text =
                         "来源 " + recentEntryFolder(entry.path, entry.name)
                     val star = cell.findViewById<ImageView>(R.id.recentStar)
-                    paintFavorite(star, favorites.has(entry))
+                    paintFavorite(star, isEntryFavorite(entry))
                     star.setOnClickListener {
                         if (contextCurrent() && hasVerifiedAccount()) paintFavorite(star, toggleFavorite(entry))
                     }
@@ -1125,16 +1148,9 @@ internal fun MainActivity.renderFavorites() {
     // 星标既能标文件也能标文件夹：文件夹归「目录」页签，别混在文件列表里。
     val starred = if (hasVerifiedAccount()) favorites.all() else emptyList()
     // 已登记成「网盘目录」来源的，会在上面的分组里出现，这里不重复列一次。
-    // 判重要按 (provider, rawId)：夸克目录来源存的是 fid，百度才是 dir-<path>。
-    val registeredRaw = shareSources().map { it.provider to rawSourceId(it.id) }.toSet()
+    val registeredIds = directories.mapTo(mutableSetOf()) { it.id }
     val starredFolders = starred.filter { entry ->
-        if (!entry.directory) return@filter false
-        val rawId = if (entry.provider == SourceProvider.QUARK) {
-            entry.fileId
-        } else {
-            directorySourceId(entry.path.trimEnd('/'))
-        }
-        (entry.provider to rawId) !in registeredRaw
+        entry.directory && entry.favoriteDirectorySourceId() !in registeredIds
     }
     val starredFiles = starred.filterNot { it.directory }
     if (favoriteTab == FavoriteTab.DIRECTORY) {
@@ -1236,10 +1252,7 @@ private fun MainActivity.favoriteFolderRow(entry: PanEntry, last: Boolean): View
         paintFavorite(this, true)
         setColorFilter(color(R.color.folderInk))
         isClickable = true
-        setOnClickListener {
-            toggleFavorite(entry)
-            refreshFavoritesPage()
-        }
+        setOnClickListener { toggleFavorite(entry) }
     }
     cell.findViewById<View>(R.id.addressDivider).visibility =
         if (last) View.GONE else View.VISIBLE
@@ -1329,7 +1342,10 @@ internal fun MainActivity.openFavoriteDirectory(source: ShareSource) {
         refresh()
         return
     }
-    favoriteFolderOpen = false
+    if (screen == Screen.FAVORITES) {
+        favoriteFolderRootDepth = 0
+        favoritesScrollY = contentScroll.scrollY
+    }
     homeSourceLibraryOpen = false
     addressBookOpen = false
     if (source.id != gid) setActiveGroup(source.id)
@@ -1355,18 +1371,23 @@ private fun MainActivity.confirmRemoveFavoriteDirectory(source: ShareSource) {
 
 
 private fun MainActivity.removeFavoriteDirectory(source: ShareSource) {
+    if (!removeFavoriteSources(setOf(source.id))) return
+    toast("已移除「${source.name}」")
+    refreshFavoritesPage()
+}
+
+private fun MainActivity.removeFavoriteSources(sourceIds: Set<String>): Boolean {
+    if (sourceIds.isEmpty()) return false
     val sources = shareSources()
-    if (sources.none { it.id == source.id }) return
-    val remaining = sources.filterNot { it.id == source.id }
-    val nextActive = nextActiveAfterRemove(remaining, gid, source.id)
-    val nextHome = nextHomeAfterRemove(remaining, homeMonitorId, source.id)
+    val remaining = sources.filterNot { it.id in sourceIds }
+    if (remaining.size == sources.size) return false
+    clearRemovedDirectoryStars(sourceIds)
+    val nextActive = sourceIds.fold(gid) { active, id -> nextActiveAfterRemove(remaining, active, id) }
+    val nextHome = sourceIds.fold(homeMonitorId) { home, id -> nextHomeAfterRemove(remaining, home, id) }
     saveShareSources(remaining, nextActive)
     if (nextActive != gid) setActiveGroup(nextActive)
     applyHomeMonitor(nextHome)
-    toast("已移除「${source.name}」")
-    content.removeAllViews()
-    updateNav()
-    renderFavorites()
+    return true
 }
 
 
