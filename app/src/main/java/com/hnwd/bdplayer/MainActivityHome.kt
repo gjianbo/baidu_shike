@@ -974,7 +974,7 @@ internal fun MainActivity.renderHomeSections(allowUnverified: Boolean = false) {
         return
     }
     val resumeList = column().apply { setBackgroundResource(R.drawable.bg_rec_card) }
-    recentItems.forEachIndexed { index, item ->
+    recentItems.forEach { item ->
         val isVideo = PanApi.kindOf(item.entry) == MediaKind.VIDEO
         val card = layoutInflater.inflate(R.layout.view_rec_card, resumeList, false)
         card.findViewById<ImageView>(R.id.recIcon).apply {
@@ -993,12 +993,7 @@ internal fun MainActivity.renderHomeSections(allowUnverified: Boolean = false) {
             visibility = if (item.duration > 0) View.VISIBLE else View.GONE
             progress = item.progressPercent
         }
-        if (index == 0) {
-            card.minimumHeight = dp(76)
-            name.textSize = 16f
-            card.findViewById<View>(R.id.recPlay).scaleX = 1.25f
-            card.findViewById<View>(R.id.recPlay).scaleY = 1.25f
-        }
+        // 首条不再单独放大：播放按钮、标题字号、行高与其余条目保持一致。
         card.setOnClickListener { resumeFromHistory(item.entry, replay = item.completed) }
         resumeList.addView(card)
     }
