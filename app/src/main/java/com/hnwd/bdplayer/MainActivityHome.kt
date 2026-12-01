@@ -1113,7 +1113,8 @@ internal fun MainActivity.renderFavorites() {
     }
     val toolBar = row().apply {
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(0, dp(8), 0, 0)
+        // 与首页/设置的首块、网盘分段对齐：大标题底部到首块顶部保持同一高度。
+        setPadding(0, 0, 0, 0)
     }
     // 分段控件按内容宽度（与网盘一致），计数靠右；撑满会变成两个大开关。
     toolBar.addView(track, LinearLayout.LayoutParams(-2, -2))
@@ -1124,9 +1125,16 @@ internal fun MainActivity.renderFavorites() {
     // 星标既能标文件也能标文件夹：文件夹归「目录」页签，别混在文件列表里。
     val starred = if (hasVerifiedAccount()) favorites.all() else emptyList()
     // 已登记成「网盘目录」来源的，会在上面的分组里出现，这里不重复列一次。
-    val registeredIds = shareSources().map { it.id }.toSet()
-    val starredFolders = starred.filter {
-        it.directory && directorySourceId(it.path.trimEnd('/')) !in registeredIds
+    // 判重要按 (provider, rawId)：夸克目录来源存的是 fid，百度才是 dir-<path>。
+    val registeredRaw = shareSources().map { it.provider to rawSourceId(it.id) }.toSet()
+    val starredFolders = starred.filter { entry ->
+        if (!entry.directory) return@filter false
+        val rawId = if (entry.provider == SourceProvider.QUARK) {
+            entry.fileId
+        } else {
+            directorySourceId(entry.path.trimEnd('/'))
+        }
+        (entry.provider to rawId) !in registeredRaw
     }
     val starredFiles = starred.filterNot { it.directory }
     if (favoriteTab == FavoriteTab.DIRECTORY) {
