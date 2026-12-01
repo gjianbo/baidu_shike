@@ -58,6 +58,23 @@ internal fun recentDayTitle(dayLabel: String, count: Int): String =
 internal fun recentEntryMeta(kindLabel: String, timeText: String): String =
     listOf(kindLabel, timeText).filter { it.isNotEmpty() }.joinToString(" · ")
 
+/**
+ * 条目所在的文件夹（相对所属来源根）。
+ *
+ * 网盘目录来源的 `path` 是「/父目录/文件名」，群组来源只有文件名，
+ * 两者都要能给出人话：有层级写路径，没有就写「根目录」。
+ */
+internal fun recentEntryFolder(path: String, name: String): String {
+    val trimmed = path.trim().trimEnd('/')
+    val parent = when {
+        trimmed.isEmpty() -> ""
+        trimmed == name -> ""
+        else -> trimmed.substringBeforeLast('/', "").let { if (it == trimmed) "" else it }
+    }
+    return parent.ifEmpty { "根目录" }
+}
+
+
 /** 弹层副标题：「冰窟熊三平台永更8 · 群组 · 12 条」，条数为 0 时写「暂无更新」。 */
 internal fun recentUpdateSubtitle(sourceName: String, kindLabel: String, count: Int): String {
     val parts = mutableListOf<String>()

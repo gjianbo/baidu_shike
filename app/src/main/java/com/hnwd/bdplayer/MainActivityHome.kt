@@ -596,6 +596,8 @@ private fun MainActivity.showHomeUpdates(key: String, source: String) {
                         mediaKindLabel(PanApi.kindOf(entry), entry.directory, formatOf(entry)),
                         recentClock(row.detectedAt),
                     )
+                    cell.findViewById<TextView>(R.id.recentSource).text =
+                        "来源 " + recentEntryFolder(entry.path, entry.name)
                     val star = cell.findViewById<ImageView>(R.id.recentStar)
                     paintFavorite(star, favorites.has(entry))
                     star.setOnClickListener {

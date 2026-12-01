@@ -80,6 +80,25 @@ class RecentUpdateLogicTest {
     }
 
     @Test
+    fun entryFolderShowsParentPath() {
+        assertEquals("/电影/2026", recentEntryFolder("/电影/2026/复仇者.mp4", "复仇者.mp4"))
+        assertEquals("/电影", recentEntryFolder("/电影/复仇者.mp4", "复仇者.mp4"))
+    }
+
+    @Test
+    fun entryFolderFallsBackToRoot() {
+        // 群组条目只有文件名；根目录下的文件也没有上级可写。
+        assertEquals("根目录", recentEntryFolder("复仇者.mp4", "复仇者.mp4"))
+        assertEquals("根目录", recentEntryFolder("/复仇者.mp4", "复仇者.mp4"))
+        assertEquals("根目录", recentEntryFolder("", "复仇者.mp4"))
+    }
+
+    @Test
+    fun entryFolderIgnoresTrailingSlash() {
+        assertEquals("/电影/2026", recentEntryFolder("/电影/2026/复仇者.mp4/", "复仇者.mp4"))
+    }
+
+    @Test
     fun subtitleJoinsNameKindAndCount() {
         assertEquals("学习群 · 群组 · 12 条", recentUpdateSubtitle("学习群", "群组", 12))
         assertEquals("学习群 · 群组 · 暂无更新", recentUpdateSubtitle("学习群", "群组", 0))
