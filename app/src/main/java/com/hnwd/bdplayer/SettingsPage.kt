@@ -51,7 +51,6 @@ internal interface SettingsHost : CollectorPreferencesHost {
     fun confirmClearHistory()
     fun invalidateAccount()
     fun setCheckingAccount(checking: Boolean)
-    fun clearPendingAddProvider()
     fun pickFromSheet(
         title: String,
         subtitle: String,
@@ -303,7 +302,6 @@ internal class SettingsPage(private val host: SettingsHost) {
                 } else {
                     host.markQuarkEverLogged()
                 }
-                host.clearPendingAddProvider()
                 host.say("已退出$label，数据已保留")
                 host.refresh()
             }

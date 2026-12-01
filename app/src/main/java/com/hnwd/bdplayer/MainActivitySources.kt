@@ -54,7 +54,7 @@ internal fun MainActivity.hasActiveSession(p: SourceProvider = currentPageProvid
 
 
 internal fun MainActivity.groupTabLabel() = when (inferSourceKind(gid, providerOfSourceId(gid))) {
-    SourceKind.DIRECTORY -> if (providerOfSourceId(gid) == SourceProvider.QUARK) "监控目录" else "关注目录"
+    SourceKind.DIRECTORY -> "网盘目录"
     SourceKind.CONTACT -> "联系人"
     SourceKind.GROUP -> "群组"
 }
@@ -157,11 +157,16 @@ internal fun MainActivity.renderAddressBook() {
     val groups = sources.filter { sourceKindOf(it.id) == SourceKind.GROUP }
     val contacts = sources.filter { sourceKindOf(it.id) == SourceKind.CONTACT }
     if (sources.isEmpty()) {
-        content.addView(addressHint("还没有添加群组或联系人。从百度通讯录里挑几个，以后就能直接在拾课浏览。"))
-    } else {
-        renderAddressSection("群组", "个", groups, R.drawable.bg_fmt_folder, R.drawable.ic_users, R.color.folderInk)
-        renderAddressSection("联系人", "位", contacts, R.drawable.bg_accent_icon, R.drawable.ic_person, R.color.accentInk)
+        content.addView(emptyState(
+            iconRes = R.drawable.ic_person,
+            title = "还没有群组与联系人",
+            body = "从百度通讯录里挑几个，以后就能直接在拾课浏览。",
+            actionText = "选择群组与联系人",
+        ) { discoverAddressBook() })
+        return
     }
+    renderAddressSection("群组", "个", groups, R.drawable.bg_fmt_folder, R.drawable.ic_users, R.color.folderInk)
+    renderAddressSection("联系人", "位", contacts, R.drawable.bg_accent_icon, R.drawable.ic_person, R.color.accentInk)
     // 添加动作放到底部，和「打开目录」同一套描边按钮，不再跟列表条目抢样式。
     content.addView(addressOutlineAction("选择群组与联系人") { discoverAddressBook() }.apply {
         (layoutParams as? android.widget.LinearLayout.LayoutParams)?.topMargin = dp(22)
@@ -218,7 +223,8 @@ private fun MainActivity.renderAddressSection(
         content.addView(addressHint("暂无$heading"))
         return
     }
-    val card = column().apply { setBackgroundResource(R.drawable.bg_rec_card) }
+    // 与首页 / 收藏的目录列表一致：不套卡片描边，分组头负责区分。
+    val card = column()
     members.forEachIndexed { index, source ->
         val cell = layoutInflater.inflate(R.layout.item_address_source, card, false)
         cell.findViewById<ImageView>(R.id.addressIcon).apply {
@@ -277,22 +283,13 @@ internal fun MainActivity.selectSource(source: ShareSource) {
 }
 
 
-internal fun MainActivity.manageSources() {
-    showChoiceSheet(
-        title = "添加 / 管理来源",
-        subtitle = "选择来源所属网盘",
-        choices = listOf(
-            SheetChoice("百度网盘", meta = "群组 / 联系人 / 网盘目录", tag = SourceProvider.BAIDU),
-            SheetChoice("夸克网盘", meta = "从根目录勾选监控目录", tag = SourceProvider.QUARK),
-        ),
-        onSelect = { choice ->
-            when (choice.tag as? SourceProvider) {
-                SourceProvider.QUARK -> manageQuarkSources()
-                else -> manageBaiduSources()
-            }
-        },
-    )
-}
+/**
+ * 来源管理只负责群组与联系人。
+ *
+ * 网盘目录（百度关注目录 / 夸克监控目录）已经统一由收藏页的「目录」页签管理，
+ * 这里不再提供入口，避免同一个目录在两个地方各配一次。
+ */
+internal fun MainActivity.manageSources() = manageBaiduSources()
 
 
 internal fun MainActivity.manageBaiduSources() {
@@ -302,15 +299,13 @@ internal fun MainActivity.manageBaiduSources() {
     }
     showChoiceSheet(
         title = "管理百度来源",
-        subtitle = "选择要添加或管理的来源类型",
+        subtitle = "选择要添加或管理的来源类型；网盘目录请到收藏页添加",
         choices = listOf(
             SheetChoice("群组", meta = "从群组列表勾选", tag = BAIDU_SOURCE_GROUP),
             SheetChoice("联系人", meta = "从联系人列表勾选", tag = BAIDU_SOURCE_CONTACT),
-            SheetChoice("网盘目录", meta = "从根目录勾选一级目录", tag = BAIDU_SOURCE_DIRECTORY),
         ),
         onSelect = { choice ->
             when (choice.tag) {
-                BAIDU_SOURCE_DIRECTORY -> manageBaiduDirectorySources()
                 BAIDU_SOURCE_CONTACT -> discoverSources(contacts = true)
                 BAIDU_SOURCE_GROUP -> discoverSources(contacts = false)
             }
@@ -320,13 +315,12 @@ internal fun MainActivity.manageBaiduSources() {
 
 private const val BAIDU_SOURCE_GROUP = "baidu-group"
 private const val BAIDU_SOURCE_CONTACT = "baidu-contact"
-private const val BAIDU_SOURCE_DIRECTORY = "baidu-directory"
 
 /**
  * 网盘目录来源：只列我的百度网盘根目录下的**一级子目录**，多选勾选，最多
  * [MAX_BAIDU_DIR_SOURCES] 个。与夸克监控目录同形态 —— 不递归、不下钻、不选根目录本身。
  */
-private const val QUARK_DIRECTORY_LIMIT = 5
+internal const val QUARK_DIRECTORY_LIMIT = 5
 
 internal fun MainActivity.manageBaiduDirectorySources() = chooseDirectorySources(setOf(SourceProvider.BAIDU))
 

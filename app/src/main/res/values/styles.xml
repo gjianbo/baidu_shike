@@ -39,6 +39,9 @@
         <item name="android:textSize">15sp</item>
         <item name="android:textStyle">bold</item>
         <item name="android:lineSpacingMultiplier">1.15</item>
+        <!-- 长文件名最多两行，否则行高会被撑到三四行，列表节奏就散了。 -->
+        <item name="android:maxLines">2</item>
+        <item name="android:ellipsize">end</item>
     </style>
 
     <style name="ItemMeta">

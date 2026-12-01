@@ -113,7 +113,7 @@ internal fun MainActivity.refresh(force: Boolean = false, cachedFirst: Boolean =
         screen == Screen.GROUPS -> when {
             sourceKindOf(gid) == SourceKind.CONTACT -> "联系人文件库"
             sourceKindOf(gid) == SourceKind.DIRECTORY -> "我的网盘 · 关注目录"
-            currentPageProvider() == SourceProvider.QUARK -> "夸克网盘 · 监控目录"
+            currentPageProvider() == SourceProvider.QUARK -> "夸克网盘 · 网盘目录"
             else -> "群组文件库"
         }
         screen == Screen.HOME -> verifiedAccountName.trim().takeIf { it.isNotEmpty() }?.let { "你好，$it" } ?: ""
@@ -239,22 +239,6 @@ internal fun MainActivity.chooseProvider() {
             }
         },
     )
-}
-
-
-/** 首页/群组：切到指定网盘，自动选该网盘已配置的来源（优先上次用的），清空目录栈并刷新。 */
-internal fun MainActivity.applySourceProvider(target: SourceProvider) {
-    val sources = shareSources().filter { it.provider == target }
-    if (sources.isEmpty()) {
-        toast(if (target == SourceProvider.QUARK) "还没有夸克监控目录，请先添加" else "还没有百度来源，请先添加")
-        if (target == SourceProvider.QUARK) manageQuarkSources() else manageBaiduSources()
-        return
-    }
-    val prefs = getSharedPreferences("account_scope", android.content.Context.MODE_PRIVATE)
-    val memoryKey = AccountScope.key("source_last_${target.name.lowercase()}")
-    val remembered = prefs.getString(memoryKey, "").orEmpty()
-    val pick = sources.firstOrNull { it.id == sourceId(target, remembered) } ?: sources.first()
-    selectSource(pick)
 }
 
 
@@ -711,15 +695,6 @@ internal fun MainActivity.verifyAndRefresh(force: Boolean = false) {
             refresh(force = force || changed)
         }
         onShareAccountChecked()
-        // 无论本次探测是否成功都要清标记，否则残留到后续任意一次 verifyAndRefresh
-        // 都会在 confirmed 时突然弹出「管理百度来源」，属于误触发。
-        if (pendingAddProvider == SourceProvider.BAIDU) {
-            val shouldOpenSources = confirmed
-            pendingAddProvider = null
-            if (shouldOpenSources) {
-                web.post { if (!isFinishing && !isDestroyed) manageBaiduSources() }
-            }
-        }
     }
 }
 

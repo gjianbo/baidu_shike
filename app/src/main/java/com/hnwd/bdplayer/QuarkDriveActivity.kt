@@ -667,7 +667,7 @@ class QuarkDriveActivity : AppCompatActivity() {
             web.destroy()
             loginDialog = null
             // 登录入口进来的：会话真的可用就立刻回主界面，让 quarkLoginLauncher 的
-            // refresh() / markQuarkEverLogged() / manageQuarkSources() 自动跑起来。
+            // refresh() / markQuarkEverLogged() 跑起来（目录改由收藏页管理，不再自动弹勾选）。
             // 判据用 openSession()（与 connect() 同判据、同 drive-pc 域），避免自动 dismiss
             // 与手动「完成」两条路径因取 Cookie 的 URL 不同而判定不一致。
             // 用户按返回取消（无会话）时仍留在夸克页，且 autoLoginShown 已置位，不会反复弹。

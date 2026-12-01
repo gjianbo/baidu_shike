@@ -84,10 +84,9 @@ internal fun MainActivity.showScreen(target: Screen) {
 
 internal fun MainActivity.openFavorites() {
     if (screen == Screen.FAVORITES) return
-    favoritesOrigin = when (screen) {
-        Screen.DISK, Screen.GROUPS, Screen.HOME -> screen
-        else -> Screen.HOME
-    }
+    // 从哪进来就回哪：设置页点夸克网盘也会跳收藏（目录管理统一在那里），
+    // 返回时应该回到设置而不是被丢到首页。
+    favoritesOrigin = screen
     favoritesOriginAddressBook = addressBookOpen
     showScreen(Screen.FAVORITES)
 }
@@ -242,7 +241,8 @@ internal fun MainActivity.renderCrumbs() {
         })
     }
     val rootLabel = when (screen) {
-        Screen.DISK -> "我的网盘"
+        // 夸克来源的根就是「夸克网盘」，别写成「我的网盘」与右上角胶囊自相矛盾。
+        Screen.DISK -> if (diskProvider == SourceProvider.QUARK) "夸克网盘" else "我的网盘"
         Screen.HOME -> "首页"
         Screen.GROUPS -> shareSources().firstOrNull { it.id == gid }?.name ?: "共享文件库"
         else -> "根目录"

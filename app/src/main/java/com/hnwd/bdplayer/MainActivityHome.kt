@@ -73,10 +73,58 @@ private fun MainActivity.homeMonitors(): List<ShareSource> =
     shareSources().filter { inferSourceKind(it.id, it.provider) != SourceKind.CONTACT }
 
 
+/**
+ * 星标一个网盘文件夹时，顺手把它登记成「网盘目录」来源。
+ *
+ * 首页的「当前目录」只从来源里取，而星标只是本机书签 —— 用户收藏了目录却读不到内容，
+ * 就是这两套东西没打通。收藏即关注，登记后它既能进目录页签，也能被首页选到。
+ */
+internal fun MainActivity.registerStarredFolder(entry: PanEntry) {
+    val path = entry.path.trimEnd('/')
+    if (path.isEmpty() || path == "/" || path == entry.name) return
+    // 百度目录来源用「dir-<urlencode(path)>」，夸克目录来源用 fid —— 两个网盘列目录的参数不同。
+    val rawId = if (entry.provider == SourceProvider.QUARK) {
+        entry.fileId.takeIf { it.isNotEmpty() } ?: return
+    } else {
+        directorySourceId(path)
+    }
+    val id = qualifySourceId(entry.provider, rawId)
+    val sources = shareSources()
+    if (sources.any { it.id == id }) return
+    val directoryCount = sources.count { inferSourceKind(it.id, it.provider) == SourceKind.DIRECTORY }
+    val limit = if (entry.provider == SourceProvider.QUARK) QUARK_DIRECTORY_LIMIT else MAX_BAIDU_DIR_SOURCES
+    if (directoryCount >= limit) return
+    saveShareSources(
+        sources + ShareSource(
+            id = id,
+            name = entry.name,
+            provider = entry.provider,
+            kind = SourceKind.DIRECTORY,
+            path = path,
+        ),
+        gid,
+    )
+    // 首页还没有目录就直接用它，省掉再点一次「切换」。
+    if (homeMonitorId.isEmpty()) {
+        homeMonitorId = id
+        getSharedPreferences("account_scope", Context.MODE_PRIVATE)
+            .edit { putString(AccountScope.key("home_monitor_id"), id) }
+    }
+}
+
+
 internal fun MainActivity.syncHomeMonitor() {
     val prefs = getSharedPreferences("account_scope", Context.MODE_PRIVATE)
     val key = AccountScope.key("home_monitor_id")
     val saved = prefs.getString(key, "").orEmpty()
+    // 早期版本把夸克目录存成了 dir-<path>，而夸克列目录要 fid，这类来源永远读不出内容，直接清掉。
+    shareSources()
+        .filter { it.provider == SourceProvider.QUARK && rawSourceId(it.id).startsWith(DIR_SOURCE_PREFIX) }
+        .takeIf { it.isNotEmpty() }
+        ?.let { broken -> saveShareSources(shareSources() - broken.toSet(), gid) }
+    // 星标过的网盘文件夹都要登记成目录来源（内部按 id 判重，幂等），
+    // 不能只在「一个来源都没有」时才补 —— 少一个就会在切换列表里消失。
+    favorites.all().filter { it.directory && it.isDisk }.forEach { registerStarredFolder(it) }
     val monitors = homeMonitors()
     val selected = pickHomeMonitor(monitors, saved, gid) { hasActiveSession(it) }
     val next = selected?.id.orEmpty()
@@ -199,7 +247,8 @@ private fun MainActivity.renderHomeMonitorEntries(entries: List<PanEntry>) {
     lastRenderedEntries = entries
     content.removeAllViews()
     if (entries.isNotEmpty()) {
-        val rows = column().apply { setBackgroundResource(R.drawable.bg_rec_card) }
+        // 列表不再套卡片描边：与网盘文件列表同一种形态，行靠分隔线切分即可。
+        val rows = column()
         extendPlaybackQueue(entries)
         addCourseRows(rows, entries, playbackEntries = entries)
         content.addView(rows)
@@ -371,6 +420,7 @@ private fun MainActivity.startQuarkHomeCheck(
     AppIo.execute {
         val result = runCatching {
             val session = QuarkPersonalDrive.openSession() ?: throw QuarkLoginRequired()
+            // 夸克的目录来源 id 里存的是 fid（pdir_fid 才是 list 的参数），不是路径。
             val directory = rawSourceId(sourceId)
             val pages = mutableListOf<DrivePage<QuarkFile>>()
             val ids = HashSet<String>()
@@ -961,35 +1011,59 @@ internal fun MainActivity.renderFavorites() {
     toolBar.addView(count, LinearLayout.LayoutParams(-2, -2))
     page.addView(toolBar, 0)
     val directories = favoriteDirectories(shareSources())
+    // 星标既能标文件也能标文件夹：文件夹归「目录」页签，别混在文件列表里。
+    val starred = if (hasVerifiedAccount()) favorites.all() else emptyList()
+    // 已登记成「网盘目录」来源的，会在上面的分组里出现，这里不重复列一次。
+    val registeredIds = shareSources().map { it.id }.toSet()
+    val starredFolders = starred.filter {
+        it.directory && directorySourceId(it.path.trimEnd('/')) !in registeredIds
+    }
+    val starredFiles = starred.filterNot { it.directory }
     if (favoriteTab == FavoriteTab.DIRECTORY) {
         // 目录页签不是列表重绘场景，清掉文件页签遗留的重绘回调。
         redrawFilteredRows = null
-        count.text = "已关注 ${directories.size} 个"
-        empty.visibility = if (directories.isEmpty()) View.VISIBLE else View.GONE
+        count.text = buildString {
+            append("已关注 ${directories.size} 个")
+            if (starredFolders.isNotEmpty()) append(" · 文件夹 ${starredFolders.size} 个")
+        }
+        empty.visibility =
+            if (directories.isEmpty() && starredFolders.isEmpty()) View.VISIBLE else View.GONE
         emptyIcon.setImageResource(R.drawable.ic_folder)
         emptyTitle.text = "还没有关注的目录"
         emptyBody.text = "添加一个目录，它会出现在首页，可随时切换。"
         emptyAction.text = "添加目录"
         emptyAction.setOnClickListener { addFavoriteDirectory() }
-        if (directories.isNotEmpty()) {
+        if (directories.isNotEmpty() || starredFolders.isNotEmpty()) {
             list.removeAllViews()
             favoriteDirectorySections(directories).forEach { section ->
                 list.addView(favoriteSectionHeader(section.heading, section.members.size))
-                val card = column().apply { setBackgroundResource(R.drawable.bg_rec_card) }
+                val card = column()
                 section.members.forEachIndexed { index, source ->
                     card.addView(favoriteDirectoryRow(source, last = index == section.members.lastIndex))
+                }
+                list.addView(card)
+            }
+            if (starredFolders.isNotEmpty()) {
+                list.addView(favoriteSectionHeader("收藏的文件夹", starredFolders.size))
+                val card = column()
+                starredFolders.forEachIndexed { index, entry ->
+                    card.addView(favoriteFolderRow(entry, last = index == starredFolders.lastIndex))
                 }
                 list.addView(card)
             }
             list.addView(favoriteOutlineButton("＋ 添加目录") { addFavoriteDirectory() })
         }
     } else {
-        val items = if (hasVerifiedAccount()) favorites.all() else emptyList()
+        val items = starredFiles
         count.text = "共 ${items.size} 项 · 仅保存在本机"
         empty.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
         emptyIcon.setImageResource(R.drawable.ic_star)
-        emptyTitle.text = "还没有收藏"
-        emptyBody.text = "在文件或目录右侧点一下星标，就会出现在这里，方便下次直接找到。"
+        emptyTitle.text = "还没有收藏的文件"
+        emptyBody.text = if (starredFolders.isNotEmpty()) {
+            "收藏的文件夹在「目录」页签里。"
+        } else {
+            "在文件右侧点一下星标，就会出现在这里，方便下次直接找到。"
+        }
         emptyAction.text = "回到首页"
         emptyAction.setOnClickListener { showScreen(Screen.HOME) }
         val transferred = if (items.any { !it.isDisk }) transferredIndex() else emptySet()
@@ -1020,6 +1094,39 @@ private fun MainActivity.favoriteSectionHeader(heading: String, size: Int): View
         textSize = 11.5f
         setTextColor(color(R.color.ink3))
     })
+}
+
+
+/**
+ * 收藏的文件夹：与上面的来源目录行同构（图标/名称/副信息/行高/分隔线都一致），
+ * 只有右侧图标不同 —— 来源行是箭头，这里是被点亮的星标，点一下取消收藏。
+ */
+private fun MainActivity.favoriteFolderRow(entry: PanEntry, last: Boolean): View {
+    val cell = layoutInflater.inflate(R.layout.item_address_source, content, false)
+    cell.findViewById<ImageView>(R.id.addressIcon).apply {
+        setImageResource(R.drawable.ic_folder)
+        setBackgroundResource(R.drawable.bg_fmt_folder)
+        setColorFilter(color(R.color.folderInk))
+    }
+    cell.findViewById<TextView>(R.id.addressName).text = entry.name
+    cell.findViewById<TextView>(R.id.addressMeta).apply {
+        text = "${TransferSession.providerName(entry.provider)}网盘 · 目录"
+        visibility = View.VISIBLE
+    }
+    cell.findViewById<ImageView>(R.id.addressGo).apply {
+        // 已收藏 = 实心星，与列表行里的星标状态保持一致。
+        paintFavorite(this, true)
+        setColorFilter(color(R.color.folderInk))
+        isClickable = true
+        setOnClickListener {
+            toggleFavorite(entry)
+            refreshFavoritesPage()
+        }
+    }
+    cell.findViewById<View>(R.id.addressDivider).visibility =
+        if (last) View.GONE else View.VISIBLE
+    cell.setOnClickListener { openEntry(entry, listOf(entry)) }
+    return cell
 }
 
 

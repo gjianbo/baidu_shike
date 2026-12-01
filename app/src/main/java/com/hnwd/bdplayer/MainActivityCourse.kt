@@ -38,10 +38,6 @@ internal fun MainActivity.renderCourse() {
 internal fun MainActivity.listSortable(): Boolean = screen == Screen.DISK || screen == Screen.GROUPS
 
 
-/** 网盘与群组目录提供文件多选（入口是长按，不再有「选择」按钮）。 */
-internal fun MainActivity.listSelectable(): Boolean = listSortable()
-
-
 /** 网盘 / 群组列表把「排序、筛选」收进标题行两颗图标：文字胶囊与常驻 chips 都退场。 */
 internal fun MainActivity.toolbarFilterMode(): Boolean =
     screen == Screen.DISK || screen == Screen.GROUPS
@@ -494,18 +490,33 @@ internal fun MainActivity.addCourseRows(
     // 首页监控列表只有几条，平板上单列撑满；网盘与来源页才用双列网格。
     if (!hasWideWindow || screen == Screen.HOME) {
         entries.forEach { container.addView(courseRow(it, entries, playbackEntries, transferred, favoriteKeys, sourceNames)) }
-        return
-    }
-    entries.chunked(2).forEach { pair ->
-        val line = row()
-        pair.forEachIndexed { index, entry ->
-            val params = LinearLayout.LayoutParams(0, -2, 1f)
-            if (index == 0 && pair.size == 2) params.rightMargin = dp(8)
-            line.addView(courseRow(entry, entries, playbackEntries, transferred, favoriteKeys, sourceNames), params)
+    } else {
+        entries.chunked(2).forEach { pair ->
+            val line = row()
+            pair.forEachIndexed { index, entry ->
+                val params = LinearLayout.LayoutParams(0, -2, 1f)
+                if (index == 0 && pair.size == 2) params.rightMargin = dp(8)
+                line.addView(courseRow(entry, entries, playbackEntries, transferred, favoriteKeys, sourceNames), params)
+            }
+            if (pair.size == 1) line.addView(View(this), LinearLayout.LayoutParams(0, -2, 1f))
+            container.addView(line)
         }
-        if (pair.size == 1) line.addView(View(this), LinearLayout.LayoutParams(0, -2, 1f))
-        container.addView(line)
     }
+    hideLastDivider(container)
+}
+
+
+/** 列表末尾不画分隔线：去掉卡片描边后，最后一行的线会孤零零悬在页面背景上。 */
+private fun MainActivity.hideLastDivider(container: LinearLayout) {
+    var last: View? = null
+    fun walk(view: View) {
+        if (view.id == R.id.itemDivider) last = view
+        if (view is android.view.ViewGroup) {
+            for (index in 0 until view.childCount) walk(view.getChildAt(index))
+        }
+    }
+    for (index in 0 until container.childCount) walk(container.getChildAt(index))
+    last?.visibility = View.GONE
 }
 
 

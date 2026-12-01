@@ -109,7 +109,7 @@ internal object BackupStore {
         val history = historyCount(data.optJSONObject("audioHistory")) + historyCount(data.optJSONObject("videoHistory"))
         val groups = data.optJSONArray("sources")?.length() ?: 0
         val appearance = data.optJSONObject("prefs")?.optString("appearance", ThemeStore.LIGHT) ?: ThemeStore.LIGHT
-        return "$groups 个群组 · $favorites 个收藏 · $history 条进度 · ${ThemeStore.label(appearance)}"
+        return "$groups 个来源 · $favorites 个收藏 · $history 条进度 · ${ThemeStore.label(appearance)}"
     }
 
     fun timeLabel(time: Long): String {
@@ -171,11 +171,12 @@ internal object BackupStore {
             .put("prefs", JSONObject()
                 .put("appearance", settings.getString("appearance", ThemeStore.LIGHT))
                 .put("course_order", ThemeStore.courseOrder(context)))
+        val createdAt = System.currentTimeMillis()
         return JSONObject()
             .put("schemaVersion", SCHEMA)
             .put("app", APP)
-            .put("createdAt", System.currentTimeMillis())
-            .put("createdMillis", System.currentTimeMillis())
+            .put("createdAt", createdAt)
+            .put("createdMillis", createdAt)
             .put("data", data)
     }
 
@@ -258,9 +259,14 @@ internal object BackupStore {
                     .put("session", ""),
             )
         }
+        // 旧备份可能记着一个已不在来源列表里的当前群组：留着会让群组页指向空来源。
+        val restoredIds = (0 until sources.length()).mapNotNull {
+            sources.optJSONObject(it)?.optString("id")
+        }.toSet()
+        val groupId = data.optString("groupId").takeIf { it.isEmpty() || it in restoredIds }.orEmpty()
         scope.edit {
             putString(AccountScope.key("share_sources", account), sources.toString())
-            putString(AccountScope.key("group_id", account), data.getString("groupId"))
+            putString(AccountScope.key("group_id", account), groupId)
         }
 
         prefs(context, "favorites").edit {

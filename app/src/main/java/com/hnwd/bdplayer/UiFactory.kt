@@ -2,6 +2,7 @@ package com.hnwd.bdplayer
 
 import android.app.Activity
 import android.graphics.Color
+import android.graphics.Typeface
 import android.view.Gravity
 import android.widget.Button
 import android.widget.FrameLayout
@@ -40,6 +41,54 @@ internal fun Activity.label(value: String, size: Float) = TextView(this).apply {
     setTextColor(color(R.color.ink))
     setPadding(0, dp(10), 0, dp(10))
 }
+
+/**
+ * 页面级空态：居中图标 + 标题 + 说明 + 胶囊动作。
+ * 收藏页的 favEmpty 是同一套视觉，这里给代码构建的页面（通讯录等）复用，避免各写各的。
+ */
+internal fun Activity.emptyState(
+    iconRes: Int,
+    title: String,
+    body: String,
+    actionText: String,
+    onAction: () -> Unit,
+): LinearLayout = column().apply {
+    gravity = Gravity.CENTER_HORIZONTAL
+    setPadding(0, dp(54), 0, 0)
+    addView(ImageView(this@emptyState).apply {
+        setImageResource(iconRes)
+        setBackgroundResource(R.drawable.bg_empty_icon)
+        setPadding(dp(17), dp(17), dp(17), dp(17))
+        setColorFilter(color(R.color.accentInk))
+        importantForAccessibility = ImageView.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }, LinearLayout.LayoutParams(dp(64), dp(64)))
+    addView(TextView(this@emptyState).apply {
+        text = title
+        textSize = 16f
+        setTypeface(typeface, Typeface.BOLD)
+        setTextColor(color(R.color.ink))
+    }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(16) })
+    addView(TextView(this@emptyState).apply {
+        text = body
+        textSize = 12f
+        setTextColor(color(R.color.ink3))
+        gravity = Gravity.CENTER
+        setLineSpacing(0f, 1.5f)
+        maxWidth = dp(270)
+    }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(6) })
+    addView(TextView(this@emptyState).apply {
+        text = actionText
+        textSize = 12.5f
+        setTypeface(typeface, Typeface.BOLD)
+        setTextColor(color(R.color.accentInk))
+        setBackgroundResource(R.drawable.bg_chip_on)
+        gravity = Gravity.CENTER
+        setPadding(dp(20), 0, dp(20), 0)
+        isClickable = true
+        setOnClickListener { onAction() }
+    }, LinearLayout.LayoutParams(-2, dp(40)).apply { topMargin = dp(18) })
+}
+
 
 internal fun Activity.button(value: String, action: () -> Unit) = Button(this).apply {
     text = value

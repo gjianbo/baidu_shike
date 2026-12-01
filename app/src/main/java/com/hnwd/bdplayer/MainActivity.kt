@@ -3,6 +3,7 @@ package com.hnwd.bdplayer
 import android.Manifest
 import android.app.Dialog
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
@@ -228,13 +229,8 @@ class MainActivity : AppCompatActivity() {
         }
         if (quarkLoggedIn()) {
             markQuarkEverLogged()
-            pendingAddProvider = null
-            // 登录成功回主界面后不能只 refresh：夸克内容靠「监控目录」才有，光有 Cookie
-            // 首页依旧是空的。这里直接把目录勾选 sheet 推出来，省掉用户自己找入口。
-            // 只认「登录成功返回」；选文件返回、按返回取消登录都不弹，避免打断播放。
-            if (pickedFile == null && result.resultCode == RESULT_OK) manageQuarkSources()
-        } else if (pendingAddProvider == SourceProvider.QUARK) {
-            pendingAddProvider = null
+            // 登录成功不再自动弹出目录勾选：目录统一由收藏页的「目录」页签管理，
+            // 首页空态本身就有「选网盘目录」入口，不必让登录动作顺手塞一个模态面板。
         }
     }
 
@@ -361,8 +357,6 @@ class MainActivity : AppCompatActivity() {
     internal var addressBookOpen = false
     internal var loginPending = false
     internal var pickingSource = false
-    /** 添加登录流程中，登录成功后要接着打开的来源选择器。 */
-    internal var pendingAddProvider: SourceProvider? = null
     internal var verifiedAccount = ""
     internal var verifiedAccountName = ""
     internal var verifiedAccountAvatar = ""
@@ -437,6 +431,8 @@ class MainActivity : AppCompatActivity() {
         courseCache = CourseCache(getSharedPreferences("course_cache", MODE_PRIVATE))
         gid = readActiveSource()
         syncHomeMonitor()
+        // WebView 157+ 在全新安装时不会自建 app_webview，首次创建会崩在 webview_data.lock。
+        ensureWebViewDataDir()
         val frame = FrameLayout(this).apply { setBackgroundColor(color(R.color.bg)) }
         native = column().apply { setBackgroundColor(color(R.color.bg)) }
         web = WebView(this).apply {
@@ -1565,14 +1561,14 @@ class MainActivity : AppCompatActivity() {
         override fun renderAccountAvatar(icon: ImageView) = this@MainActivity.renderAccountAvatar(icon)
 
         override fun manageSources(provider: SourceProvider) {
-            if (provider == SourceProvider.BAIDU) manageBaiduSources() else manageQuarkSources()
+            // 夸克的来源就是目录，统一由收藏页管理；百度这边只剩群组与联系人。
+            if (provider == SourceProvider.BAIDU) manageBaiduSources() else openFavoriteDirectories()
         }
 
         override fun startLogin(provider: SourceProvider) {
             if (provider == SourceProvider.BAIDU) {
-                showLoginDialog(SourceProvider.BAIDU)
+                showLoginDialog()
             } else {
-                pendingAddProvider = SourceProvider.QUARK
                 quarkLoginLauncher.launch(QuarkDriveActivity.loginIntent(this@MainActivity))
             }
         }
@@ -1583,10 +1579,6 @@ class MainActivity : AppCompatActivity() {
 
         override fun setCheckingAccount(checking: Boolean) {
             checkingAccount = checking
-        }
-
-        override fun clearPendingAddProvider() {
-            pendingAddProvider = null
         }
 
         override fun pickFromSheet(
@@ -2164,4 +2156,14 @@ internal object PlaybackQueueState {
         sourceEntries = emptyList()
         entries = emptyList()
     }
+}
+
+
+/**
+ * 部分 WebView 版本（实测 157）在全新安装、app_webview 目录尚不存在时不会自建，
+ * 首次创建 WebView 会抛 ENOENT 崩在 webview_data.lock。这里提前把目录建好；
+ * 目录已存在时 mkdirs() 是空操作。
+ */
+internal fun Context.ensureWebViewDataDir() {
+    runCatching { File(dataDir, "app_webview").mkdirs() }
 }

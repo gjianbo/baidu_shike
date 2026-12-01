@@ -48,8 +48,9 @@ internal class AudioHistory(private val preferences: SharedPreferences, private 
                     item.getString("name"), item.optString("path"), item.optString("size"), false, origin,
                     modifiedAt = item.optLong("modifiedAt", 0),
                 ),
-                item.getInt("seconds"),
-                item.getBoolean("completed"),
+                // 旧记录可能缺这两个字段：用 opt 取默认值，别让整桶记录被异常吞掉。
+                item.optInt("seconds", 0),
+                item.optBoolean("completed", false),
                 item.optLong("updatedAt"),
                 item.optInt("duration", 0),
             )

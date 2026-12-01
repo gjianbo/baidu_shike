@@ -365,6 +365,7 @@ internal fun MainActivity.toggleFavorite(entry: PanEntry): Boolean {
         return false
     }
     val starred = favorites.toggle(entry)
+    if (starred && entry.directory && entry.isDisk) registerStarredFolder(entry)
     if (screen == Screen.FAVORITES) {
         content.removeAllViews()
         renderFavorites()
@@ -388,9 +389,8 @@ internal fun MainActivity.toggleFavorite(entry: PanEntry): Boolean {
 }
 
 
-internal fun MainActivity.showLoginDialog(provider: SourceProvider? = null) {
+internal fun MainActivity.showLoginDialog() {
     val dialog = LoginDialog(this, web.settings.userAgentString) {
-        if (provider == SourceProvider.BAIDU) pendingAddProvider = SourceProvider.BAIDU
         showApp(recheck = true)
     }
     sizeSheet(dialog) { available -> (available * 0.94f).toInt() }

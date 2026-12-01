@@ -221,11 +221,11 @@ class BackupStoreValidationTest {
             .put("prefs", JSONObject().put("appearance", ThemeStore.DARK))
         val text = BackupStore.summary(JSONObject().put("data", data))
 
-        assertEquals("2 个群组 · 2 个收藏 · 1 条进度 · 深色", text)
+        assertEquals("2 个来源 · 2 个收藏 · 1 条进度 · 深色", text)
     }
 
     @Test
     fun `摘要对空数据不崩`() {
-        assertEquals("0 个群组 · 0 个收藏 · 0 条进度 · 浅色", BackupStore.summary(JSONObject()))
+        assertEquals("0 个来源 · 0 个收藏 · 0 条进度 · 浅色", BackupStore.summary(JSONObject()))
     }
 }

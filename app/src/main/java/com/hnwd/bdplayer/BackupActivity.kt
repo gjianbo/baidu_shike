@@ -24,21 +24,32 @@ class BackupActivity : AppCompatActivity() {
     private lateinit var list: LinearLayout
     private lateinit var countView: TextView
 
+    /** 读文件 / 写 prefs 都在后台跑，期间挡住重复点击。 */
+    private var busy = false
+
     private val importLauncher = registerForActivityResult(object : ActivityResultContracts.OpenDocument() {
         override fun createIntent(context: Context, input: Array<String>): Intent =
             super.createIntent(context, input).putExtra(DocumentsContract.EXTRA_INITIAL_URI, BackupStore.restoreFolder)
     }) { uri ->
-        if (uri != null) {
-            when (val result = BackupStore.read(this, uri)) {
-                is BackupStore.ReadResult.Ok ->
-                    if (!BackupStore.valid(result.payload)) {
-                        toast("备份文件无效或版本不兼容")
-                    } else {
-                        confirmRestore(result.payload, "从文件恢复")
-                    }
-                BackupStore.ReadResult.TooLarge ->
-                    toast("备份文件超过 ${BackupStore.RESTORE_LIMIT_MB} MB，请选择正确的备份文件")
-                BackupStore.ReadResult.Invalid -> toast("备份文件无效或版本不兼容")
+        if (uri == null || busy) return@registerForActivityResult
+        busy = true
+        // 备份文件最大 5 MB，主线程解析会造成明显卡顿。
+        AppIo.execute {
+            val result = BackupStore.read(this, uri)
+            runOnUiThread {
+                busy = false
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                when (result) {
+                    is BackupStore.ReadResult.Ok ->
+                        if (!BackupStore.valid(result.payload)) {
+                            toast("备份文件无效或版本不兼容")
+                        } else {
+                            confirmRestore(result.payload, "从文件恢复")
+                        }
+                    BackupStore.ReadResult.TooLarge ->
+                        toast("备份文件超过 ${BackupStore.RESTORE_LIMIT_MB} MB，请选择正确的备份文件")
+                    BackupStore.ReadResult.Invalid -> toast("备份文件无效或版本不兼容")
+                }
             }
         }
     }
@@ -102,7 +113,7 @@ class BackupActivity : AppCompatActivity() {
             (0 until stored.length()).mapNotNull { stored.optJSONObject(it) }
                 .firstOrNull { it.optString("id") == groupId }?.optString("name")
         }.orEmpty().ifBlank { groupId.ifBlank { "—" } }
-        addInclude("群组来源", "$groups 个 · 当前 $groupName")
+        addInclude("来源", "$groups 个 · 当前 $groupName")
         addInclude("收藏", "$favorites 项")
         addInclude("播放进度", "$progress 条")
         addInclude("偏好", "外观、排序")
@@ -207,15 +218,25 @@ class BackupActivity : AppCompatActivity() {
             .setTitle("恢复这份备份？")
             .setMessage(
                 "$label\n${BackupStore.summary(payload)}\n\n" +
-                    "将覆盖群组来源与收藏，并合并播放进度。$loginHint",
+                    "将覆盖来源与收藏，并合并播放进度。$loginHint",
             )
             .setNegativeButton("取消", null)
             .setPositiveButton("恢复") { _, _ ->
-                if (BackupStore.restore(this, payload)) {
-                    setResult(RESULT_OK)
-                    finish()
-                } else {
-                    toast("备份文件无效或版本不兼容")
+                if (busy) return@setPositiveButton
+                busy = true
+                // 恢复要重写来源、收藏与历史，同样不能占主线程。
+                AppIo.execute {
+                    val restored = runCatching { BackupStore.restore(this, payload) }.getOrDefault(false)
+                    runOnUiThread {
+                        busy = false
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        if (restored) {
+                            setResult(RESULT_OK)
+                            finish()
+                        } else {
+                            toast("备份文件无效或版本不兼容")
+                        }
+                    }
                 }
             }
             .show()
