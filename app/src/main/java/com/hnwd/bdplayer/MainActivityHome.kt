@@ -643,19 +643,29 @@ private fun MainActivity.showRecentEntryActions(
 /**
  * 跳到条目所在的文件夹。
  *
- * 优先用 `entry.path` 的父目录构造一层目录 entry 交给 [openSourceDirectory] —— 列目录只需要
- * 最后一层的 path，不必回放整条导航栈。path 只有文件名（夸克条目）或已经在根下时，
- * 退回打开来源本身。
+ * 最近更新本来就是按**当前目录**读的（[applyHomeRecentEntries] 的 fresh 来自当前路径的 root 缓存），
+ * 所以同来源时当前 `folders` 栈就是它的所在目录 —— 直接切到浏览页并带上这层栈，
+ * 比按 path 反推更准，也不受「群组/夸克条目只存文件名」的限制。
+ * 跨来源时才退回按 path 父目录定位，取不到就打开来源根。
  */
 private fun MainActivity.jumpToEntryFolder(entry: PanEntry, source: ShareSource?) {
+    if (source == null) return
+    if (source.id == gid || source.id == homeMonitorId) {
+        val target = if (entry.isDisk) Screen.DISK else Screen.GROUPS
+        if (entry.isDisk && diskProvider != entry.provider) setDiskProvider(entry.provider)
+        // 先把首页这层目录栈挂到目标页，再走正常的页面切换（它会读回 tabFolders[target]）。
+        tabFolders[target] = folders.toList()
+        tabScroll[target] = contentScroll.scrollY
+        showScreen(target)
+        return
+    }
     val parentPath = entry.path.substringBeforeLast('/', "").trimEnd('/')
-    val canLocate = source != null && parentPath.isNotEmpty() && parentPath != entry.path
-    if (!canLocate) {
-        source?.let { openFavoriteDirectory(it) }
+    if (parentPath.isEmpty() || parentPath == entry.path) {
+        openFavoriteDirectory(source)
         return
     }
     val folder = entry.copy(
-        name = parentPath.substringAfterLast('/').ifEmpty { source!!.name },
+        name = parentPath.substringAfterLast('/').ifEmpty { source.name },
         path = parentPath,
         directory = true,
         fileId = "",
