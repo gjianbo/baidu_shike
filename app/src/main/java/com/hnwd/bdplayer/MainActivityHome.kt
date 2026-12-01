@@ -594,6 +594,51 @@ internal fun MainActivity.checkGroupUpdates(
     }
 }
 
+/**
+ * 最近更新条目的长按菜单。
+ *
+ * 「跳到所在目录」直接复用 [openFavoriteDirectory]：首页监控读的就是来源第一层，
+ * 所以「所在目录」等于该来源本身，不需要自己拼导航栈。
+ * 群组条目多给一个「转存到网盘」，因为它不在任何网盘目录里。
+ */
+private fun MainActivity.showRecentEntryActions(
+    entry: PanEntry,
+    sourceId: String,
+    playback: List<PanEntry>,
+) {
+    val source = shareSources().firstOrNull { it.id == sourceId }
+    val starred = favorites.has(entry)
+    val choices = buildList {
+        add(SheetChoice("打开", meta = if (entry.directory) "进入文件夹" else "", tag = "open"))
+        if (source != null) add(SheetChoice("跳到所在目录", meta = source.name, tag = "jump"))
+        if (DownloadLogic.canDownload(entry)) add(SheetChoice("下载", tag = "download"))
+        if (groupTransferBatches(listOf(entry)).isNotEmpty()) {
+            add(SheetChoice("转存到网盘", meta = "保存到拾课转存", tag = "transfer"))
+        }
+        add(SheetChoice(if (starred) "取消收藏" else "收藏", tag = "star"))
+        add(SheetChoice("详情", tag = "detail"))
+    }
+    showChoiceSheet(
+        title = entry.name,
+        subtitle = recentEntryFolder(entry.path, entry.name),
+        choices = choices,
+        onSelect = { choice ->
+            when (choice.tag) {
+                "open" -> openEntry(entry, playback, currentPlaybackListKey())
+                "jump" -> source?.let { openFavoriteDirectory(it) }
+                "download" -> downloads.start(listOf(entry))
+                "transfer" -> diskWrites.promptTransfer(listOf(entry))
+                "star" -> {
+                    toggleFavorite(entry)
+                    renderHomeUpdateButton()
+                }
+                "detail" -> showEntryDetail(entry)
+            }
+        },
+    )
+}
+
+
 private fun MainActivity.showHomeUpdates(key: String, source: String) {
     fun loadEntries(): List<Pair<PanEntry, Long>> = homeUpdates[key].orEmpty().ifEmpty {
         // 群组只显示入口、没有新条目时，直接展示已知的最近更新列表。
@@ -652,6 +697,12 @@ private fun MainActivity.showHomeUpdates(key: String, source: String) {
                     paintFavorite(star, favorites.has(entry))
                     star.setOnClickListener {
                         if (contextCurrent() && hasVerifiedAccount()) paintFavorite(star, toggleFavorite(entry))
+                    }
+                    cell.setOnLongClickListener {
+                        if (!contextCurrent()) return@setOnLongClickListener true
+                        dialog.dismiss()
+                        showRecentEntryActions(entry, source, playback)
+                        true
                     }
                     cell.findViewById<View>(R.id.recentDivider).visibility =
                         if (position == rows.lastIndex) View.GONE else View.VISIBLE
