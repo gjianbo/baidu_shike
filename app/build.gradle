@@ -26,9 +26,9 @@ android {
         applicationId 'com.hnwd.bdplayer'
         minSdk 29
         targetSdk 35
-        versionCode 45
+        versionCode 46
         // 正式包从 v<versionName> tag 构建，发新版本时同步递增 versionCode。
-        versionName '1.4.5'
+        versionName '1.4.6'
     }
 
     buildFeatures { aidl true }
