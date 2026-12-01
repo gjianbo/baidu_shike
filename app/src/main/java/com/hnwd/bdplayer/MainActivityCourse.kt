@@ -1,11 +1,17 @@
 package com.hnwd.bdplayer
 
+import android.app.Dialog
+import android.graphics.Typeface
+import android.text.format.DateUtils
+import android.view.Gravity
 import android.view.View
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.view.ViewGroup
 import android.widget.PopupMenu
 import android.widget.TextView
 import androidx.core.view.ViewCompat
+import androidx.core.view.isVisible
 import androidx.media3.common.Player
 
 /**
@@ -16,7 +22,12 @@ import androidx.media3.common.Player
  */
 
 internal fun MainActivity.renderCourse() {
-    status.text = if (courseEntries.isEmpty()) "没有条目" else cacheNote
+    status.text = when {
+        courseEntries.isEmpty() -> "没有条目"
+        // 计数行已带同步时间，状态行只留错误 / 空态。
+        toolbarFilterMode() -> ""
+        else -> cacheNote
+    }
     sectionTitle.text = "文件"
     content.removeAllViews()
     addFilteredCourseRows(courseEntries.toList(), sortable = listSortable())
@@ -27,8 +38,13 @@ internal fun MainActivity.renderCourse() {
 internal fun MainActivity.listSortable(): Boolean = screen == Screen.DISK || screen == Screen.GROUPS
 
 
-/** 网盘与群组目录提供文件多选。 */
+/** 网盘与群组目录提供文件多选（入口是长按，不再有「选择」按钮）。 */
 internal fun MainActivity.listSelectable(): Boolean = listSortable()
+
+
+/** 网盘 / 群组列表把「排序、筛选」收进标题行两颗图标：文字胶囊与常驻 chips 都退场。 */
+internal fun MainActivity.toolbarFilterMode(): Boolean =
+    screen == Screen.DISK || screen == Screen.GROUPS
 
 
 internal fun MainActivity.addFilteredCourseRows(
@@ -57,7 +73,11 @@ internal fun MainActivity.addFilteredCourseRows(
         if (!diskSelection && !preserveMediaFilter && mediaFilter != MediaFilter.ALL && kinds.none(mediaFilter::includes)) {
             mediaFilter = MediaFilter.ALL
         }
-        filterBar.visibility = if (showFilters && !diskSelection) View.VISIBLE else View.GONE
+        filterBar.visibility = if (showFilters && !diskSelection && !toolbarFilterMode()) {
+            View.VISIBLE
+        } else {
+            View.GONE
+        }
         val matching = entries.filter {
             mediaFilter.includes(PanApi.kindOf(it)) &&
                 (!transferredOnly || matchesTransferred(it, transferred))
@@ -65,13 +85,33 @@ internal fun MainActivity.addFilteredCourseRows(
         updateFilterChips()
         val order = if (sortable) listOrder() else courseOrder
         val ordered = if (sortable) orderCourses(matching, order) else matching
-        filterCount.text = "共 ${ordered.size} 项"
+        val filterMark = buildList {
+            if (mediaFilter != MediaFilter.ALL) add(mediaFilter.label)
+            if (transferredOnly) add("已转存")
+        }.joinToString(" · ")
+        filterCount.text = buildString {
+            append("共 ${ordered.size} 项")
+            if (filterMark.isNotEmpty()) append(" · ").append(filterMark)
+            if (toolbarFilterMode() && ordered.isNotEmpty() && cacheNote.isNotEmpty()) {
+                append(" · ").append(cacheNote)
+            }
+        }
+        // 筛选生效时图标点亮，避免"筛过了但看不出来"。
+        btnFilterIcon.setColorFilter(
+            color(if (filterMark.isEmpty()) R.color.ink2 else R.color.accentInk),
+        )
+        btnFilterIcon.contentDescription =
+            if (filterMark.isEmpty()) "筛选" else "筛选，当前 $filterMark"
         lastRenderedEntries = ordered
         if (selectionMode) renderBatchBar()
-        sortButton.text = order.label
-        sortButton.contentDescription = "排序，当前 ${order.label}"
-        sortButton.visibility = if (sortable && entries.isNotEmpty() && !selectionMode) View.VISIBLE else View.GONE
-        btnSelect.visibility = if (!selectionMode && listSelectable() && ordered.isNotEmpty()) View.VISIBLE else View.GONE
+        val toolbar = sortable && entries.isNotEmpty() && !selectionMode
+        btnSortIcon.contentDescription = "排序，当前 ${order.label}"
+        btnSortIcon.visibility = if (toolbar) View.VISIBLE else View.GONE
+        btnFilterIcon.visibility = if (toolbar && showFilters && toolbarFilterMode()) {
+            View.VISIBLE
+        } else {
+            View.GONE
+        }
         rows.removeAllViews()
         extendPlaybackQueue(matching)
         if (ordered.isEmpty() && entries.isNotEmpty()) rows.addView(label("当前已加载的内容中没有匹配项", 12f))
@@ -121,11 +161,106 @@ internal fun MainActivity.showCourseSort() {
                 courseOrder = order
                 ThemeStore.setCourseOrder(this, order.name)
             }
-            sortButton.text = order.label
-            sortButton.contentDescription = "排序，当前 ${order.label}"
             redrawFilteredRows?.invoke()
         },
     )
+}
+
+
+
+/**
+ * 标题行「筛选」图标弹层：媒体类型单选 + 只看已转存开关，点「应用」才生效。
+ * 只在网盘 / 群组列表使用；首页的目录区块仍保留常驻 chips。
+ */
+internal fun MainActivity.showFilterSheet() {
+    var picked = mediaFilter
+    var onlyTransferred = transferredOnly
+    val dialog = Dialog(this)
+    val container = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(14), 0, dp(14), dp(18))
+    }
+    val panel = column().apply {
+        setBackgroundResource(R.drawable.bg_rec_card)
+        setPadding(dp(18), dp(16), dp(18), dp(16))
+    }
+    panel.addView(TextView(this@showFilterSheet).apply {
+        text = "筛选"
+        textSize = 15f
+        setTypeface(typeface, Typeface.BOLD)
+        setTextColor(color(R.color.ink))
+    })
+
+    val chips = mutableListOf<TextView>()
+    val chipRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+    MediaFilter.entries.forEach { filter ->
+        val chip = headAction(filter.label) {
+            picked = filter
+            chips.forEachIndexed { index, view ->
+                setTabActive(view, MediaFilter.entries[index] == picked)
+            }
+        }
+        setTabActive(chip, filter == picked)
+        chips.add(chip)
+        chipRow.addView(chip, LinearLayout.LayoutParams(0, dp(40), 1f).apply {
+            if (filter != MediaFilter.entries.last()) marginEnd = dp(6)
+        })
+    }
+    panel.addView(chipRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
+
+    // 列表里确实有已转存内容才给这个开关，否则选它就是空列表。
+    if (transferredChip.isVisible) {
+        lateinit var transferredRow: TextView
+        transferredRow = headAction("只看已转存") {
+            onlyTransferred = !onlyTransferred
+            setTabActive(transferredRow, onlyTransferred)
+        }
+        setTabActive(transferredRow, onlyTransferred)
+        panel.addView(transferredRow, LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(10) })
+    }
+
+    val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+    val cancel = TextView(this).apply {
+        text = "取消"
+        textSize = 13f
+        gravity = Gravity.CENTER
+        setTextColor(color(R.color.ink2))
+        setBackgroundResource(R.drawable.bg_outline_button)
+        isClickable = true
+        setOnClickListener { dialog.dismiss() }
+        layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f)
+    }
+    val apply = TextView(this).apply {
+        text = "应用"
+        textSize = 13f
+        setTypeface(typeface, Typeface.BOLD)
+        gravity = Gravity.CENTER
+        setTextColor(color(R.color.accentInk))
+        setBackgroundResource(R.drawable.bg_chip_on)
+        isClickable = true
+        setOnClickListener {
+            if (mediaFilter != picked || transferredOnly != onlyTransferred) {
+                mediaFilter = picked
+                transferredOnly = onlyTransferred
+                updateFilterChips()
+                redrawFilteredRows?.invoke()
+            }
+            dialog.dismiss()
+        }
+        layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginStart = dp(10) }
+    }
+    actions.addView(cancel)
+    actions.addView(apply)
+    panel.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
+
+    container.addView(panel, LinearLayout.LayoutParams(-1, -2))
+    dialog.setContentView(container)
+    dialog.show()
+    dialog.window?.apply {
+        setBackgroundDrawableResource(android.R.color.transparent)
+        setGravity(Gravity.BOTTOM)
+        setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+    }
 }
 
 
@@ -356,7 +491,8 @@ internal fun MainActivity.addCourseRows(
     } else {
         emptyMap()
     }
-    if (!hasWideWindow) {
+    // 首页监控列表只有几条，平板上单列撑满；网盘与来源页才用双列网格。
+    if (!hasWideWindow || screen == Screen.HOME) {
         entries.forEach { container.addView(courseRow(it, entries, playbackEntries, transferred, favoriteKeys, sourceNames)) }
         return
     }
@@ -388,11 +524,8 @@ private fun MainActivity.courseRow(
     val fmt = row.findViewById<ImageView>(R.id.fmt)
     paintMediaIcon(fmt, kind, entry.directory)
     if (pendingAudioRequest?.entry?.let(::entryKey) == row.tag) row.paintAudioLoading(true)
-    if (screen == Screen.HOME && folders.isEmpty() && !showingHomeDirectory &&
-        entry.provider == SourceProvider.BAIDU && !entry.isDisk && !entry.isContact &&
-        hasVerifiedAccount() && (kind == MediaKind.IMAGE || kind == MediaKind.VIDEO)
-    ) {
-        loadRecentThumbnail(entry, fmt)
+    if ((screen == Screen.DISK || isHomeRoot() || screen == Screen.FAVORITES) && kind == MediaKind.PDF) {
+        fmt.setImageResource(R.drawable.ic_pdf)
     }
     row.findViewById<TextView>(R.id.itemTitle).text = entry.name
     // 兼容旧收藏/历史里已持久化的编码路径；无斜杠时不再把整串路径回显到 meta
@@ -403,12 +536,25 @@ private fun MainActivity.courseRow(
     val kindName = mediaKindLabel(kind, entry.directory, format)
     val source = when {
         screen != Screen.FAVORITES -> ""
-        entry.isDisk -> "我的网盘"
+        entry.isDisk -> if (entry.provider == SourceProvider.QUARK) "夸克网盘" else "百度网盘"
         else -> sourceNames[entry.gid] ?: "共享文件库"
     }
     val transferredLabel = if (matchesTransferred(entry, transferred)) "已转存" else ""
-    row.findViewById<TextView>(R.id.itemMeta).text =
-        listOf(source, transferredLabel, kindName, folder, size).filter { it.isNotEmpty() }.joinToString(" · ")
+    row.findViewById<TextView>(R.id.itemMeta).text = when {
+        isHomeRoot() && entry.modifiedAt > 0 -> {
+            val millis = if (entry.modifiedAt < 10_000_000_000L) entry.modifiedAt * 1_000 else entry.modifiedAt
+            val time = if (DateUtils.isToday(millis)) "今天 ${DateUtils.formatDateTime(this, millis, DateUtils.FORMAT_SHOW_TIME)}"
+            else DateUtils.formatDateTime(this, millis, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME)
+            listOf(kindName, time).filter { it.isNotEmpty() }.joinToString(" · ")
+        }
+        isHomeRoot() -> kindName
+        screen == Screen.DISK && !selectionMode -> when {
+            entry.directory -> size
+            else -> listOf(kindName, size).filter { it.isNotEmpty() }.joinToString(" · ")
+        }
+        else -> listOf(source, transferredLabel, kindName, folder, size)
+            .filter { it.isNotEmpty() }.joinToString(" · ")
+    }
     val side = row.findViewById<ImageView>(R.id.itemSide)
     side.visibility = if (selectionMode && (screen == Screen.DISK || screen == Screen.GROUPS)) View.GONE else View.VISIBLE
     side.tag = favoriteTag(entry)
@@ -464,10 +610,10 @@ internal fun MainActivity.currentPlaybackListKey(): String {
         parent != null && parent.isDisk -> "D:${parent.fileId}"
         parent != null -> "G:${parent.gid}:${parent.messageId}:${parent.fileId}"
         screen == Screen.DISK -> "D:root"
-        isDirectorySource(gid) && (screen == Screen.HOME || screen == Screen.GROUPS) ->
-            diskPlaybackListKey(sourceRootCacheKey(gid))
-        screen == Screen.GROUPS || showingHomeDirectory -> "G:$gid"
-        else -> "${screen}:$gid"
+        isDirectorySource(browseSourceId) && (screen == Screen.HOME || screen == Screen.GROUPS) ->
+            diskPlaybackListKey(sourceRootCacheKey(browseSourceId))
+        screen == Screen.GROUPS || isHomeRoot() -> "G:$browseSourceId"
+        else -> "${screen}:$browseSourceId"
     }
 }
 

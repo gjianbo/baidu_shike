@@ -82,7 +82,7 @@ internal class CourseCache(private val preferences: SharedPreferences) {
         entries: List<PanEntry>,
         nextCursor: String?,
         latestEmpty: Boolean = false,
-        directoryFileIds: Set<String>? = null,
+        directoryVersions: Map<String, Long>? = null,
     ) {
         val data = JSONArray()
         entries.forEach {
@@ -105,7 +105,7 @@ internal class CourseCache(private val preferences: SharedPreferences) {
                 pageKey(key, page),
                 JSONObject().put("syncedAt", System.currentTimeMillis()).put("entries", data)
                     .put("nextCursor", nextCursor).put("latestEmpty", latestEmpty).apply {
-                        if (directoryFileIds != null) put("directoryFileIds", JSONArray(directoryFileIds))
+                        if (directoryVersions != null) put("directoryVersions", JSONObject(directoryVersions))
                     }.toString(),
             )
         }
@@ -213,17 +213,25 @@ internal class CourseCache(private val preferences: SharedPreferences) {
         return old.entries.contentOnly() != entries.contentOnly() || old.latestEmpty != latestEmpty
     }
 
-    fun readDirectoryFileIds(key: String): Set<String>? = runCatching {
+    fun readDirectoryVersions(key: String): Map<String, Long>? = runCatching {
         val raw = preferences.getString(pageKey(key, 1), null) ?: return null
-        val ids = JSONObject(raw).optJSONArray("directoryFileIds") ?: return null
-        (0 until ids.length()).mapTo(HashSet()) { ids.getString(it) }
+        val snapshot = JSONObject(raw)
+        val versions = snapshot.optJSONObject("directoryVersions")
+        if (versions != null) return versions.keys().asSequence().associateWith { versions.getLong(it) }
+        // 旧快照只给前 200 项保存修改时间。其余文件仍保留已知 ID，升级时不会被误报为新增。
+        val ids = snapshot.optJSONArray("directoryFileIds") ?: return null
+        val savedEntries = readPage(key, 1)?.entries.orEmpty().associate { it.fileId to it.modifiedAt }
+        (0 until ids.length()).associate { index ->
+            val id = ids.getString(index)
+            id to (savedEntries[id] ?: Long.MAX_VALUE)
+        }
     }.getOrNull()
 
     fun writeRecentDirectory(key: String, fresh: List<PanEntry>): Boolean {
         val old = readPage(key, 1)
         val entries = fresh.take(200)
         write(key, 1, entries, nextCursor = null, latestEmpty = entries.isEmpty(),
-            directoryFileIds = fresh.mapTo(HashSet()) { it.fileId })
+            directoryVersions = fresh.associate { it.fileId to it.modifiedAt })
         return old == null || old.entries.contentOnly() != entries.contentOnly() ||
             old.latestEmpty != entries.isEmpty()
     }

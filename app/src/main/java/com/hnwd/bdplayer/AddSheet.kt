@@ -15,7 +15,6 @@ import androidx.appcompat.app.AlertDialog
 internal fun MainActivity.showAddSheet() {
     if (screen != Screen.DISK || !hasActiveSession()) return
     val quark = diskProvider == SourceProvider.QUARK
-    val wide = resources.configuration.screenWidthDp >= 600
     val view = layoutInflater.inflate(R.layout.dialog_add_sheet, null, false)
     val dialog = Dialog(this).apply { requestWindowFeature(android.view.Window.FEATURE_NO_TITLE) }
     val dir = currentDiskDir()
@@ -37,7 +36,7 @@ internal fun MainActivity.showAddSheet() {
     }
     view.findViewById<View>(R.id.addCancel).setOnClickListener { dialog.dismiss() }
     view.findViewById<View>(R.id.addClose).setOnClickListener { dialog.dismiss() }
-    showCollectorSheetDialog(dialog, view, wide, widthDp = 504)
+    showCollectorSheetDialog(dialog, view, widthDp = 504)
 }
 
 /** 夸克网盘新建目录走 QuarkPersonalDrive.create()，不能走百度的 /api/create。 */

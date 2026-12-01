@@ -16,10 +16,9 @@ import androidx.core.content.edit
  */
 
 internal fun MainActivity.refresh(force: Boolean = false, cachedFirst: Boolean = false) {
+    if (screen == Screen.HOME) syncHomeMonitor()
     continueCachedHomeAudio()
-    if (homeCheckInFlight &&
-        (!isHomeRoot() || homeRefreshFeedback?.refreshing == true || isDirectorySource(gid))
-    ) {
+    if (homeCheckInFlight) {
         homeCheckToken++
         homeCheckInFlight = false
     }
@@ -36,32 +35,19 @@ internal fun MainActivity.refresh(force: Boolean = false, cachedFirst: Boolean =
     clearHomeUpdatePrompt()
     homeDisplayedEntries = emptyList()
     redrawFilteredRows = null
-    showingHomeDirectory = false
     filterCount.text = ""
     content.removeAllViews()
-    sortButton.visibility = View.GONE
+    btnSortIcon.visibility = View.GONE
+    btnFilterIcon.visibility = View.GONE
     showAvailableMediaFilters(emptySet())
     styleContent()
-    val earlyParent = folders.lastOrNull()
-    val homeSourceKey = homeSourceKeyOf(gid, sourceKindOf(gid))
-    val earlyKey = if (screen == Screen.HOME && earlyParent == null && gid.isNotEmpty()) homeSourceKey else ""
-    val earlyCached = if (!hasActiveSession() && (checkingAccount || !ready) && earlyKey.isNotEmpty()) {
-        courseCache.readAll(earlyKey)
-    } else {
-        emptyList()
+    if (screen == Screen.GROUPS && addressBookOpen) {
+        renderAddressBook()
+        return
     }
-    if (earlyCached.isNotEmpty()) {
-        updateNowPlaying()
-        updateNav()
+    if (isHomeRoot()) {
         filterBar.visibility = View.GONE
-        sectionRow.visibility = View.VISIBLE
-        renderHomeSections(allowUnverified = true)
-        renderCourseSwitch()
-        title.text = "首页"
-        appSub.text = ""
-        cacheNote = "缓存内容 · 上次同步 ${courseCache.syncLabel(earlyKey)}"
-        display(earlyCached)
-        status.text = cacheNote
+        refreshHomeMonitor(force, cachedFirst)
         return
     }
     if (!hasActiveSession()) {
@@ -97,11 +83,11 @@ internal fun MainActivity.refresh(force: Boolean = false, cachedFirst: Boolean =
     }
     updateNowPlaying()
     val parent = folders.lastOrNull()
+    val sourceId = browseSourceId
     val cacheKey = when {
-        parent != null -> sourceFolderCacheKey(gid, parent)
-        screen == Screen.FAVORITES || screen == Screen.SETTINGS -> ""
-        screen == Screen.HOME -> homeSourceKey
-        else -> sourceRootCacheKey(gid)
+        parent != null -> sourceFolderCacheKey(sourceId, parent)
+        screen == Screen.SETTINGS -> ""
+        else -> sourceRootCacheKey(sourceId)
     }
     val key = parent?.let { "${it.gid}:${it.messageId}:${it.fileId}" }.orEmpty()
     if (key != courseParentKey) {
@@ -123,7 +109,7 @@ internal fun MainActivity.refresh(force: Boolean = false, cachedFirst: Boolean =
         parent != null -> "第 ${folders.size} 级目录"
         screen == Screen.FAVORITES -> "仅保存在本机"
         screen == Screen.SETTINGS -> "外观、备份与本机数据"
-        screen == Screen.DISK -> "个人文件 · 已转存内容可直接播放"
+        screen == Screen.DISK -> ""
         screen == Screen.GROUPS -> when {
             sourceKindOf(gid) == SourceKind.CONTACT -> "联系人文件库"
             sourceKindOf(gid) == SourceKind.DIRECTORY -> "我的网盘 · 关注目录"
@@ -136,24 +122,16 @@ internal fun MainActivity.refresh(force: Boolean = false, cachedFirst: Boolean =
     renderCrumbs()
     renderHomeSections()
     renderCourseSwitch()
-    if ((screen == Screen.HOME || screen == Screen.GROUPS) && parent == null) {
+    if (screen == Screen.GROUPS && parent == null) {
         renderSourcePicker()
+        // 先按缓存决定是否露出入口；真正的检测放到根目录请求之后，避免抢 lane。
+        renderHomeUpdateButton()
     }
     val cached = if (cacheKey.isNotEmpty()) courseCache.readAll(cacheKey) else emptyList()
-    val contactHome = screen == Screen.HOME && parent == null && sourceKindOf(gid) == SourceKind.CONTACT
-    val homeRootKey = if (screen == Screen.HOME && !contactHome && parent == null && gid.isNotEmpty()) {
-        sourceRootCacheKey(gid)
-    } else null
-    showingHomeDirectory = contactHome
-    if (contactHome) sectionTitle.text = "群组"
-    val recentPage = homeRootKey?.let { courseCache.readPage(cacheKey, 1) }
-    val recentIsEmpty = recentPage?.let { it.latestEmpty || it.entries.isEmpty() } == true
     cacheNote = if (cached.isNotEmpty()) {
         "缓存内容 · 上次同步 ${courseCache.syncLabel(cacheKey)}"
     } else ""
-    if (homeRootKey != null && recentIsEmpty) {
-        renderHomeDirectory(homeRootKey)
-    } else if (cached.isNotEmpty() || (cachedFirst && courseCache.readPage(cacheKey, 1) != null)) {
+    if (cached.isNotEmpty() || (cachedFirst && courseCache.readPage(cacheKey, 1) != null)) {
         if (parent != null) {
             courseEntries.clear()
             courseEntries.addAll(cached)
@@ -167,18 +145,17 @@ internal fun MainActivity.refresh(force: Boolean = false, cachedFirst: Boolean =
         })
     }
     when {
-        screen == Screen.FAVORITES && parent == null -> renderFavorites()
         screen == Screen.SETTINGS -> settingsPage.render()
-        parent == null && gid.isEmpty() -> {
+        parent == null && sourceId.isEmpty() -> {
             status.text = "请从网盘勾选共享来源"
         }
         cachedFirst && courseCache.readPage(cacheKey, 1) != null -> {
             when {
                 parent != null -> renderChildMore(parent, cacheKey)
-                showingHomeDirectory && homeRootKey != null -> {
-                    loadHomeDirectory(homeRootKey, force = false)
+                screen == Screen.GROUPS -> {
+                    renderRootMore(cacheKey)
+                    checkGroupUpdates(gid)
                 }
-                screen == Screen.GROUPS || contactHome -> renderRootMore(cacheKey)
             }
         }
         !hasActiveSession() -> {
@@ -190,23 +167,14 @@ internal fun MainActivity.refresh(force: Boolean = false, cachedFirst: Boolean =
             courseCache.readPage(cacheKey, 1)?.nextCursor != null -> {
             status.text = "$cacheNote · 30 分钟内已检查"
             renderRootMore(cacheKey)
+            checkGroupUpdates(gid)
         }
         parent != null -> when {
             providerOfSourceId(parent.gid) == SourceProvider.QUARK ->
                 loadQuarkChildren(parent, 1, cacheKey = cacheKey)
-            sourceKindOf(gid) == SourceKind.DIRECTORY ->
+            sourceKindOf(sourceId) == SourceKind.DIRECTORY ->
                 loadBaiduDirectoryChildren(parent, 1, cacheKey = cacheKey)
             else -> loadChildren(parent, 1, cacheKey = cacheKey)
-        }
-        homeRootKey != null -> {
-            if (!force && homeCheckInFlight) {
-                status.text = if (cacheNote.isNotEmpty()) "$cacheNote · 正在检查更新" else "正在检查最近更新…"
-            } else if (!force && System.currentTimeMillis() - lastHomeCheckAt < HOME_RECHECK_COOLDOWN_MS) {
-                if (recentIsEmpty) loadHomeDirectory(homeRootKey, force = false)
-                else status.text = if (cacheNote.isNotEmpty()) "$cacheNote · 刚刚已检查" else ""
-            } else {
-                startHomeCheck(force, cacheKey, homeRootKey, cached, recentIsEmpty)
-            }
         }
         else -> when {
             providerOfSourceId(gid) == SourceProvider.QUARK -> loadQuarkRoots(cacheKey)
@@ -223,35 +191,33 @@ internal fun MainActivity.refreshFavoritesPage() {
     updateNowPlaying()
     updateNav()
     title.text = "收藏"
-    title.setTextSize(30f)
     appSub.visibility = View.GONE
     historyPanel.removeAllViews()
     sectionRow.visibility = View.GONE
     filterBar.visibility = View.GONE
-    sortButton.visibility = View.GONE
+    btnSortIcon.visibility = View.GONE
+    btnFilterIcon.visibility = View.GONE
     crumbsScroll.visibility = View.GONE
     redrawFilteredRows = null
     content.removeAllViews()
     status.text = ""
-    if (!hasVerifiedAccount()) {
-        content.addView(headAction("登录百度网盘") { showLoginDialog() })
-        return
-    }
     renderFavorites()
 }
 
 
 /** 网盘页只切网盘；首页/群组切换后自动选中该网盘的来源目录并列出内容。 */
 internal fun MainActivity.chooseProvider() {
-    val isDisk = screen == Screen.DISK
-    val current = if (isDisk) diskProvider else providerOfSourceId(gid)
+    val current = when {
+        screen == Screen.DISK -> diskProvider
+        addressBookOpen -> SourceProvider.BAIDU
+        else -> providerOfSourceId(gid)
+    }
     val baiduReady = hasVerifiedAccount()
     val quarkReady = QuarkPersonalDrive.hasLoginCookie(
         CookieManager.getInstance().getCookie(QuarkPersonalDrive.HOME),
     )
     showChoiceSheet(
         title = "切换网盘",
-        subtitle = if (isDisk) "只切换网盘，不影响首页与群组的来源" else "切换后自动选中该网盘的来源目录",
         choices = listOf(
             SheetChoice(
                 "百度网盘",
@@ -269,7 +235,7 @@ internal fun MainActivity.chooseProvider() {
         onSelect = { choice ->
             val target = choice.tag as? SourceProvider
             if (target != null && target != current) {
-                if (isDisk) applyDiskProvider(target) else applySourceProvider(target)
+                applyDiskProvider(target)
             }
         },
     )
@@ -292,11 +258,21 @@ internal fun MainActivity.applySourceProvider(target: SourceProvider) {
 }
 
 
-internal fun MainActivity.applyDiskProvider(target: SourceProvider) {
-    clearSelectionIfActive()
+internal fun MainActivity.setDiskProvider(target: SourceProvider) {
     diskProvider = target
     getSharedPreferences("account_scope", android.content.Context.MODE_PRIVATE).edit {
         putString(AccountScope.key("disk_provider"), target.name)
+    }
+}
+
+internal fun MainActivity.applyDiskProvider(target: SourceProvider) {
+    clearSelectionIfActive()
+    setDiskProvider(target)
+    tabFolders.remove(Screen.DISK)
+    tabScroll.remove(Screen.DISK)
+    if (screen != Screen.DISK) {
+        showScreen(Screen.DISK)
+        return
     }
     folders.clear()
     courseEntries.clear()
@@ -312,12 +288,12 @@ internal fun MainActivity.refreshDisk() {
     clearHomeUpdatePrompt()
     homeDisplayedEntries = emptyList()
     redrawFilteredRows = null
-    showingHomeDirectory = false
     filterCount.text = ""
     content.removeAllViews()
     historyPanel.removeAllViews()
     status.text = ""
-    sortButton.visibility = View.GONE
+    btnSortIcon.visibility = View.GONE
+    btnFilterIcon.visibility = View.GONE
     showAvailableMediaFilters(emptySet())
     styleContent()
     updateNowPlaying()
@@ -325,7 +301,7 @@ internal fun MainActivity.refreshDisk() {
     if (!hasActiveSession()) {
         filterBar.visibility = View.GONE
         sectionRow.visibility = View.GONE
-        title.text = "我的网盘"
+        title.text = "网盘"
         if (diskProvider == SourceProvider.QUARK) {
             appSub.text = "连接夸克网盘后浏览我的网盘"
             content.addView(headAction("登录夸克网盘") {
@@ -351,8 +327,8 @@ internal fun MainActivity.refreshDisk() {
     }
     updateFilterChips()
     filterBar.visibility = View.GONE
-    title.text = parent?.name ?: "我的网盘"
-    appSub.text = if (parent == null) "个人文件 · 已转存内容可直接播放" else "第 ${folders.size} 级目录"
+    title.text = parent?.name ?: "网盘"
+    appSub.text = if (parent == null) "" else "第 ${folders.size} 级目录"
     renderCrumbs()
     renderCourseSwitch()
     val cached = courseCache.readAll(cacheKey)
@@ -479,9 +455,13 @@ internal fun MainActivity.loadDiskPage(dir: String, page: Int, cacheKey: String,
                 cacheNote = "已同步 ${courseCache.syncLabel(cacheKey)}"
                 renderCourse()
                 if (all.isEmpty()) content.addView(label("此目录暂无内容", 12f))
-                filterBar.visibility = if (!selectionMode && hasFilterOptions(all)) View.VISIBLE else View.GONE
+                filterBar.visibility = if (!selectionMode && !toolbarFilterMode() &&
+                    hasFilterOptions(all)
+                ) View.VISIBLE else View.GONE
                 renderDiskMore(dir, cacheKey)
-                status.text = if (!changed && page == 1) "$cacheNote · 无更新" else cacheNote
+                // 计数行已带同步时间；无更新不必再单占一行。
+                status.text = if (toolbarFilterMode()) "" else
+                    if (!changed && page == 1) "$cacheNote · 无更新" else cacheNote
             }
         },
         onFailure = {
@@ -514,49 +494,40 @@ internal fun MainActivity.loadRoots(
     page: Int = 1,
     cursor: String = "",
     previousButton: View? = null,
-    onRefresh: ((String?) -> Unit)? = null,
 ) {
     val group = gid
-    val homeDirectory = showingHomeDirectory || onRefresh != null
     load(
         PanApi.roots(group, cursor),
         post = rootNeedsPost(sourceKindOf(group)),
-        statusHint = if (homeDirectory) "正在读取文件库…"
-        else if (page == 1 && cacheNote.isNotEmpty()) "$cacheNote · 正在检查更新" else null,
+        statusHint = if (page == 1 && cacheNote.isNotEmpty()) "$cacheNote · 正在检查更新" else null,
         onCancelled = {
             previousButton?.isEnabled = true
-            onRefresh?.invoke(null)
         },
         onFailure = {
             previousButton?.isEnabled = true
             if (page == 1) {
                 cacheFailure(key)
-                if (onRefresh == null) renderRootMore(key)
+                renderRootMore(key)
             }
-            onRefresh?.invoke(HOME_REFRESH_FAILED)
         },
     ) { json ->
         val entries = PanApi.parseRoots(json, group)
         val next = nextRootCursor(json, group, cursor)
-        val message = onRefresh?.let { homeRefreshMessage(key, entries) }
         courseCache.writeIfChanged(key, page, entries, next)
         courseCache.clearAfter(key, page)
         cacheNote = "已同步 ${courseCache.syncLabel(key)}"
-        if (homeDirectory) {
-            val scrollY = contentScroll.scrollY
-            renderHomeDirectory(key, preserveMediaFilter = onRefresh != null)
-            if (onRefresh != null) scrollAfterLayout(scrollY)
-        } else {
-            content.removeAllViews()
-            renderSourcePicker()
-            display(courseCache.readAll(key))
-        }
+        content.removeAllViews()
+        renderSourcePicker()
+        display(courseCache.readAll(key))
         renderRootMore(key)
+        if (page == 1) {
+            renderHomeUpdateButton()
+            checkGroupUpdates(group)
+        }
         val pagination = if (rootPaginationIsRecords(sourceKindOf(group))) json.getJSONObject("records") else json
         if (next.isEmpty() && PanApi.hasMore(pagination)) {
             status.text = "网盘未返回可用的分页游标，请刷新后重试。"
         }
-        onRefresh?.invoke(message)
     }
 }
 
@@ -584,13 +555,8 @@ internal fun MainActivity.loadQuarkRoots(
     key: String,
     page: Int = 1,
     previousButton: View? = null,
-    onRefresh: ((String?) -> Unit)? = null,
 ) {
     val sourceId = gid
-    if (providerOfSourceId(sourceId) != SourceProvider.QUARK) {
-        loadRoots(key, onRefresh = onRefresh)
-        return
-    }
     status.text = if (page == 1 && cacheNote.isNotEmpty()) "$cacheNote · 正在检查更新" else "正在读取夸克目录…"
     val token = ++requestId
     AppIo.execute {
@@ -601,7 +567,6 @@ internal fun MainActivity.loadQuarkRoots(
         runOnUiThread {
             previousButton?.isEnabled = true
             if (token != requestId || isDestroyed || isFinishing) {
-                onRefresh?.invoke(null)
                 return@runOnUiThread
             }
             result.onFailure { error ->
@@ -612,27 +577,18 @@ internal fun MainActivity.loadQuarkRoots(
                 }
                 if (page == 1) {
                     cacheFailure(key)
-                    if (onRefresh == null) renderRootMore(key)
+                    renderRootMore(key)
                 }
-                onRefresh?.invoke(HOME_REFRESH_FAILED)
             }.onSuccess { pageData ->
                 val entries = pageData.items.map { quarkEntry(it, sourceId) }
-                val message = onRefresh?.let { homeRefreshMessage(key, entries) }
-                courseCache.writeIfChanged(key, page, entries, if (pageData.hasMore) "more" else "")
-                if (!pageData.hasMore) courseCache.clearAfter(key, page)
+                val changed = courseCache.writeIfChanged(key, page, entries, if (pageData.hasMore) "more" else "")
+                if (changed || !pageData.hasMore) courseCache.clearAfter(key, page)
                 cacheNote = "已同步 ${courseCache.syncLabel(key)}"
-                if (showingHomeDirectory || onRefresh != null) {
-                    val scrollY = contentScroll.scrollY
-                    renderHomeDirectory(key, preserveMediaFilter = onRefresh != null)
-                    if (onRefresh != null) scrollAfterLayout(scrollY)
-                } else {
-                    content.removeAllViews()
-                    renderSourcePicker()
-                    display(courseCache.readAll(key))
-                    status.text = cacheNote
-                }
+                content.removeAllViews()
+                renderSourcePicker()
+                display(courseCache.readAll(key))
+                status.text = cacheNote
                 renderRootMore(key)
-                onRefresh?.invoke(message)
             }
         }
     }
@@ -675,7 +631,7 @@ internal fun MainActivity.loadQuarkChildren(
                 courseEntries.addAll(courseCache.readAll(key))
                 cacheNote = "已同步 ${courseCache.syncLabel(key)}"
                 renderCourse()
-                if (!changed) status.text = "$cacheNote · 无更新"
+                if (!changed && !toolbarFilterMode()) status.text = "$cacheNote · 无更新"
                 renderChildMore(parent, key)
             }
         }
@@ -834,7 +790,7 @@ internal fun MainActivity.probeAccount(onDone: (Boolean, Boolean) -> Unit) {
                     videoPage?.close()
                     closeAudioPage()
                     folders.clear()
-                    folderPositions.clear()
+                    folderPositionsByScreen.clear()
                     tabFolders.clear()
                     tabScroll.clear()
                     favoritesOrigin = Screen.HOME
@@ -902,7 +858,7 @@ internal fun MainActivity.loadChildren(
         courseEntries.addAll(courseCache.readAll(key))
         cacheNote = "已同步 ${courseCache.syncLabel(key)}"
         renderCourse()
-        if (!changed) status.text = "$cacheNote · 无更新"
+        if (!changed && !toolbarFilterMode()) status.text = "$cacheNote · 无更新"
         renderChildMore(parent, key)
     }
 }
@@ -927,20 +883,27 @@ internal fun MainActivity.renderChildMore(parent: PanEntry, key: String) {
 
 
 internal fun MainActivity.renderSourcePicker() {
-    val name = shareSources().firstOrNull { it.id == gid }?.name
+    val sources = shareSources()
+    val name = sources.firstOrNull { it.id == gid }?.name
     sourceName.text = name ?: "选择文件库"
     sourceButton.contentDescription = name?.let { "切换文件库，当前为 $it" } ?: "选择文件库"
-    homeGroupChip?.text = name ?: "选择文件库"
-    homeGroupChip?.contentDescription = name?.let { "切换文件库，当前为 $it" } ?: "选择文件库"
+    val monitor = sources.firstOrNull { it.id == homeMonitorId }
+    val monitorVisible = isHomeRoot() && monitor != null
+    homeMonitorPicker.visibility = if (monitorVisible) View.VISIBLE else View.GONE
+    // 目录条与列表行刻意不同构：小图标 + 名称 + 类型 + 「切换」，避免看成两条一样的行。
+    dirBarName.text = monitor?.name.orEmpty()
+    dirBarMeta.text = monitor?.let { sourceMetaOf(it) }.orEmpty()
+    homeMonitorPicker.contentDescription = monitor?.let { "切换首页来源，当前为 ${it.name}" }
+    homeMonitorRefresh.visibility = if (monitorVisible) View.VISIBLE else View.GONE
 }
 
 
 internal fun MainActivity.display(entries: List<PanEntry>, preserveMediaFilter: Boolean = false) {
-    if (screen == Screen.HOME && folders.isEmpty()) homeDisplayedEntries = entries
-    status.text = if (entries.isEmpty()) "文件库暂无内容" else cacheNote
-    sectionTitle.text = when {
-        screen == Screen.HOME -> "群组"
-        else -> "文件"
+    status.text = when {
+        entries.isEmpty() -> "文件库暂无内容"
+        toolbarFilterMode() -> ""
+        else -> cacheNote
     }
+    sectionTitle.text = "文件"
     addFilteredCourseRows(entries, sortable = listSortable(), preserveMediaFilter = preserveMediaFilter)
 }

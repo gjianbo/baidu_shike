@@ -26,17 +26,14 @@ private fun CourseCache.writeBaiduDirectoryPage(key: String, page: Int, data: Dr
     return changed
 }
 
-/** 首页「群最新更新」：目录第一层按修改时间倒序当快照，复用夸克的 directorySnapshot 分支。 */
+/** 首页监控目录更新读取第一层，按修改时间倒序呈现。 */
 internal fun MainActivity.startBaiduDirectoryHomeCheck(
-    force: Boolean,
+    sourceId: String,
     cacheKey: String,
-    homeRootKey: String,
-    cached: List<PanEntry>,
-    recentIsEmpty: Boolean,
     checkToken: Int,
     onRefresh: ((String?) -> Unit)?,
 ) {
-    val dir = directorySourcePath(gid)
+    val dir = directorySourcePath(sourceId)
     val browseCurrent = baiduDirectoryRequestGuard()
     fun isCurrent() = checkToken == homeCheckToken && browseCurrent()
     fun cancelled() {
@@ -48,54 +45,49 @@ internal fun MainActivity.startBaiduDirectoryHomeCheck(
             cancelled()
             return
         }
-        homeCheckInFlight = false
-        if (onRefresh != null) {
-            cacheFailure(cacheKey)
-            onRefresh(HOME_REFRESH_FAILED)
-        } else if (recentIsEmpty) {
-            loadHomeDirectory(homeRootKey, force = false)
-        } else if (cached.isEmpty()) {
-            status.text = "无法加载目录内容，请稍后重试"
-            content.addView(headAction("打开文件库") { showScreen(Screen.GROUPS) })
-        } else cacheFailure(cacheKey)
+        failHomeMonitorCheck(cacheKey, onRefresh)
     }
     if (dir.isEmpty()) {
         failed()
         return
     }
-    ensureBdstoken(
-        onReady = { token ->
-            val request = BaiduPersonalDrive(token).list(dir, 1, 100)
-            load(
-                request.url, lane = RequestLane.COURSE, statusHint = null,
-                onCancelled = { cancelled() }, onFailure = { failed() },
-                requestCurrent = ::isCurrent,
-            ) { json ->
-                val page = runCatching { request.decode(json) }.getOrNull()
-                if (page == null) {
-                    failed()
-                    return@load
-                }
-                courseCache.writeBaiduDirectoryPage(homeRootKey, 1, page)
-                val fresh = page.items.sortedByDescending { it.modifiedAt }
-                applyHomeRecentEntries(
-                    fresh, cacheKey, homeRootKey, force, checkToken, onRefresh,
-                    directorySnapshot = true,
-                )
+    val pages = mutableListOf<DrivePage<PanEntry>>()
+    val ids = HashSet<String>()
+    fun loadPage(token: String, number: Int) {
+        val request = BaiduPersonalDrive(token).list(dir, number, 100)
+        load(
+            request.url, lane = RequestLane.COURSE, statusHint = null,
+            onCancelled = ::cancelled, onFailure = ::failed, requestCurrent = ::isCurrent,
+        ) { json ->
+            val page = runCatching { request.decode(json) }.getOrNull()
+            if (page == null || (page.hasMore && !page.items.map { it.fileId }.any { it !in ids })) {
+                failed()
+                return@load
             }
-        },
-        onFailure = { failed() },
+            pages.add(page)
+            page.items.forEach { ids.add(it.fileId) }
+            if (page.hasMore) {
+                loadPage(token, number + 1)
+            } else {
+                val root = sourceRootCacheKey(sourceId)
+                pages.forEachIndexed { index, data -> courseCache.writeBaiduDirectoryPage(root, index + 1, data) }
+                applyHomeRecentEntries(courseCache.readAll(root).sortedByDescending { it.modifiedAt }, cacheKey, onRefresh)
+            }
+        }
+    }
+    ensureBdstoken(
+        onReady = { token -> loadPage(token, 1) },
+        onFailure = ::failed,
         lane = RequestLane.COURSE,
         requestCurrent = ::isCurrent,
     )
 }
 
-/** 首页回落 / GROUPS 页根目录：列来源目录第一层，分页由「加载更多」触发。 */
+/** 来源页列目录第一层，分页由「加载更多」触发。 */
 internal fun MainActivity.loadBaiduDirectoryRoots(
     key: String,
     page: Int = 1,
     previousButton: View? = null,
-    onRefresh: ((String?) -> Unit)? = null,
 ) {
     val dir = directorySourcePath(gid)
     val isCurrent = baiduDirectoryRequestGuard()
@@ -105,15 +97,13 @@ internal fun MainActivity.loadBaiduDirectoryRoots(
     fun failed() {
         done()
         if (!isCurrent()) {
-            onRefresh?.invoke(null)
             return
         }
         if (page == 1) {
             cacheFailure(key)
-            if (onRefresh == null) renderRootMore(key)
+            renderRootMore(key)
         }
         status.text = "读取网盘目录失败，请重试"
-        onRefresh?.invoke(HOME_REFRESH_FAILED)
     }
     if (dir.isEmpty()) {
         failed()
@@ -124,7 +114,7 @@ internal fun MainActivity.loadBaiduDirectoryRoots(
             val request = BaiduPersonalDrive(token).list(dir, page, 100)
             load(
                 request.url, lane = RequestLane.COURSE, statusHint = null,
-                onCancelled = { done(); onRefresh?.invoke(null) },
+                onCancelled = { done() },
                 onFailure = { failed() },
                 requestCurrent = isCurrent,
             ) { json ->
@@ -134,22 +124,13 @@ internal fun MainActivity.loadBaiduDirectoryRoots(
                     failed()
                     return@load
                 }
-                val entries = pageData.items
-                val message = onRefresh?.let { homeRefreshMessage(key, entries) }
                 courseCache.writeBaiduDirectoryPage(key, page, pageData)
                 cacheNote = "已同步 ${courseCache.syncLabel(key)}"
-                if (showingHomeDirectory || onRefresh != null) {
-                    val scrollY = contentScroll.scrollY
-                    renderHomeDirectory(key, preserveMediaFilter = onRefresh != null)
-                    if (onRefresh != null) scrollAfterLayout(scrollY)
-                } else {
-                    content.removeAllViews()
-                    renderSourcePicker()
-                    display(courseCache.readAll(key))
-                    status.text = cacheNote
-                }
+                content.removeAllViews()
+                renderSourcePicker()
+                display(courseCache.readAll(key))
+                status.text = cacheNote
                 renderRootMore(key)
-                onRefresh?.invoke(message)
             }
         },
         onFailure = { failed() },
@@ -163,7 +144,7 @@ internal fun MainActivity.loadBaiduDirectoryChildren(
     parent: PanEntry,
     page: Int,
     previousButton: View? = null,
-    cacheKey: String = sourceFolderCacheKey(gid, parent),
+    cacheKey: String = sourceFolderCacheKey(browseSourceId, parent),
 ) {
     val dir = parent.path
     val isCurrent = baiduDirectoryRequestGuard()

@@ -1,9 +1,11 @@
 package com.hnwd.bdplayer
 
 import android.content.SharedPreferences
+import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AudioHistoryDeletionTest {
@@ -81,6 +83,135 @@ class AudioHistoryDeletionTest {
 
         assertNull(history.find(entry))
         assertEquals(60, store.scoped("other-account").find(other)?.seconds)
+    }
+
+    @Test
+    fun pruneBefore_removesRecordsAtOrBeforeCutoffOnlyForCurrentAccount() {
+        val prefs = MemoryPreferences()
+        val history = AudioHistory(prefs, "account")
+        val old = entry.copy(fileId = "old")
+        val boundary = entry.copy(fileId = "boundary")
+        val recent = entry.copy(fileId = "recent")
+        val now = System.currentTimeMillis()
+        val cutoff = HistoryCleanupLogic.cutoff(now, HistoryCleanupRange.WEEK)
+        history.begin(old).save(120, false, 600)
+        history.begin(boundary).save(120, false, 600)
+        history.begin(recent).save(120, false, 600)
+        val otherOld = entry.copy(fileId = "other-old")
+        val other = AudioHistory(prefs, "other-account")
+        other.begin(otherOld).save(120, false, 600)
+        backdate(prefs, "account", "old", cutoff - 1)
+        backdate(prefs, "account", "boundary", cutoff)
+        backdate(prefs, "other-account", "other-old", cutoff - 1)
+
+        val removed = history.pruneBefore(cutoff)
+
+        assertEquals(2, removed)
+        assertNull(history.find(old))
+        assertNull(history.find(boundary))
+        assertEquals(120, history.find(recent)?.seconds)
+        assertEquals(120, other.find(otherOld)?.seconds)
+    }
+
+    @Test
+    fun pruneBefore_removesVideoResumePointsOnlyForDeletedEntries() {
+        val progress = MemoryPreferences()
+        val prefs = MemoryPreferences()
+        val history = AudioHistory(prefs, "account")
+        val old = entry.copy(name = "old.mp4", fileId = "old-file")
+        val kept = entry.copy(name = "kept.mp4", fileId = "kept-file")
+        history.begin(old).saveVideo(progress, 90_000L, false, 600)
+        history.begin(kept).saveVideo(progress, 120_000L, false, 600)
+        val oldLegacy = AccountScope.key("group:message:old-file", "account")
+        val keptLegacy = AccountScope.key("group:message:kept-file", "account")
+        progress.edit().putLong(oldLegacy, 90_000L).apply()
+        progress.edit().putLong(keptLegacy, 120_000L).apply()
+        val cutoff = HistoryCleanupLogic.cutoff(System.currentTimeMillis(), HistoryCleanupRange.WEEK)
+        backdate(prefs, "account", "old-file", cutoff - 1)
+
+        val removed = history.pruneBefore(cutoff, progress)
+
+        assertEquals(1, removed)
+        assertNull(history.find(old))
+        assertEquals(120, history.find(kept)?.seconds)
+        assertFalse(progress.contains(AccountScope.key(entryKey(old), "account")))
+        assertFalse(progress.contains(oldLegacy))
+        assertTrue(progress.contains(AccountScope.key(entryKey(kept), "account")))
+        assertTrue(progress.contains(keptLegacy))
+    }
+
+    @Test
+    fun pruneBefore_stopsRecordingsOnlyForDeletedEntries() {
+        val prefs = MemoryPreferences()
+        val history = AudioHistory(prefs, "account")
+        val doomed = entry.copy(fileId = "doomed")
+        val kept = entry.copy(fileId = "kept")
+        val doomedRecording = history.begin(doomed)
+        val keptRecording = history.begin(kept)
+        doomedRecording.save(45, false, 600)
+        keptRecording.save(120, false, 600)
+        val cutoff = HistoryCleanupLogic.cutoff(System.currentTimeMillis(), HistoryCleanupRange.WEEK)
+        backdate(prefs, "account", "doomed", 1L)
+
+        val removed = history.pruneBefore(cutoff)
+
+        assertEquals(1, removed)
+        assertFalse(AudioHistory.canResumeRecording(doomedRecording.id))
+        assertTrue(AudioHistory.canResumeRecording(keptRecording.id))
+        doomedRecording.save(125, false, 600)
+        keptRecording.save(130, false, 600)
+        assertNull(history.find(doomed))
+        assertEquals(130, history.find(kept)?.seconds)
+    }
+
+    @Test
+    fun pruneBefore_allRangeClearsCurrentAccountOnly() {
+        val prefs = MemoryPreferences()
+        val history = AudioHistory(prefs, "account")
+        history.begin(entry).save(120, false, 600)
+        history.begin(other).save(45, false, 600)
+        val otherAccount = AudioHistory(prefs, "other-account")
+        otherAccount.begin(entry).save(60, false, 600)
+        backdate(prefs, "account", "file", 0L)
+
+        val removed = history.pruneBefore(Long.MAX_VALUE)
+
+        assertEquals(2, removed)
+        assertNull(history.find(entry))
+        assertNull(history.find(other))
+        assertEquals(60, otherAccount.find(entry)?.seconds)
+    }
+
+    /** 只改真实写入的 JSON 里的 updatedAt，其余字段格式由 writeBucket 保证。 */
+    private fun backdate(prefs: MemoryPreferences, account: String, fileId: String, updatedAt: Long) {
+        val key = AccountScope.key("group", account)
+        val array = JSONArray(prefs.getString(key, "[]")!!)
+        for (i in 0 until array.length()) {
+            val item = array.getJSONObject(i)
+            if (item.getString("file") == fileId) item.put("updatedAt", updatedAt)
+        }
+        prefs.edit().putString(key, array.toString()).apply()
+    }
+
+    @Test
+    fun pruneBefore_allRangeClearsOrphanedResumePointsWithNoHistory() {
+        val progress = MemoryPreferences()
+        val history = AudioHistory(MemoryPreferences(), "account")
+        val video = entry.copy(name = "lesson.mp4")
+        val currentKey = AccountScope.key(entryKey(video), "account")
+        val legacyKey = AccountScope.key("group:message:file", "account")
+        val otherKey = AccountScope.key(entryKey(video), "other-account")
+        progress.edit().putLong(currentKey, 60_000L).putLong(legacyKey, 60_000L)
+            .putLong(otherKey, 120_000L).apply()
+        val active = history.begin(video)
+
+        assertEquals(0, history.pruneBefore(Long.MAX_VALUE, progress))
+        active.saveVideo(progress, 65_000L, false, 600)
+
+        assertFalse(progress.contains(currentKey))
+        assertFalse(progress.contains(legacyKey))
+        assertNull(history.find(video))
+        assertEquals(120_000L, progress.getLong(otherKey, 0L))
     }
 
     private class MemoryPreferences : SharedPreferences {

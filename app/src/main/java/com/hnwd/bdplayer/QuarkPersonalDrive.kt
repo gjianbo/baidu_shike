@@ -41,6 +41,7 @@ internal data class QuarkPlayback(val uri: Uri, val hls: Boolean) {
 }
 internal class QuarkLoginRequired : Exception("请登录夸克网盘后重试")
 internal class QuarkMutationPending : Exception("网盘仍在处理，请稍后刷新确认结果")
+internal class QuarkApiError(val code: Int, message: String) : IllegalStateException(message)
 
 internal class QuarkPersonalDrive private constructor(
     private val cookie: String, private val userAgent: String?, private val transfer: Boolean = false,
@@ -48,6 +49,13 @@ internal class QuarkPersonalDrive private constructor(
     PersonalDriveProtocol<QuarkFile, QuarkFile> {
 
     private var transferCookie = cookie
+
+    val sessionKey: String by lazy {
+        // __puus may be issued or refreshed by a read. Prefer the login credential when available.
+        val login = cookie.split(';').asSequence().map(String::trim)
+            .firstOrNull { it.startsWith("__pus=") && it.substringAfter('=').isNotBlank() }
+        checkNotNull(TransferSession.quarkSessionId(login ?: cookie))
+    }
 
     companion object {
         const val HOME = "https://pan.quark.cn/"
@@ -176,7 +184,7 @@ internal class QuarkPersonalDrive private constructor(
                     previewUrl = item.optString("preview_url"),
                 )
             }
-            val metadata = data.optJSONObject("metadata")
+            val metadata = data.optJSONObject("metadata") ?: json.optJSONObject("metadata")
             val actualSize = metadata?.optInt("_size", size)?.takeIf { it > 0 } ?: size
             val total = metadata?.optLong("_total", -1) ?: -1
             val hasMore = items.isNotEmpty() &&
@@ -190,8 +198,8 @@ internal class QuarkPersonalDrive private constructor(
             .put("dir_path", "").put("dir_init_lock", false)))
     }
 
-    fun rename(file: QuarkFile, name: String) {
-        post("file/rename", JSONObject().put("fid", file.id).put("file_name", name))
+    fun rename(fileId: String, name: String) {
+        post("file/rename", JSONObject().put("fid", fileId).put("file_name", name))
     }
 
     fun move(file: QuarkFile, parent: String) = moveFiles(listOf(file.id), parent)
@@ -259,17 +267,11 @@ internal class QuarkPersonalDrive private constructor(
         if (!data.optBoolean("finish", false)) throw QuarkMutationPending()
     }
 
-    fun playback(file: QuarkFile, video: Boolean): QuarkPlayback {
+    fun playback(file: QuarkFile, video: Boolean, quality: VideoQuality = VideoQuality.AUTO): QuarkPlayback {
         if (!video) return QuarkPlayback(download(file), false)
         val data = post("file/v2/play", JSONObject().put("fid", file.id)
             .put("resolutions", "normal,low,high,super,2k,4k").put("supports", "fmp4,m3u8"))
-        val variants = data.getJSONArray("video_list")
-        val preferred = data.optString("default_resolution")
-        val playable = (0 until variants.length()).map { variants.getJSONObject(it) }
-            .filter { it.optBoolean("accessable", true) && it.optJSONObject("video_info")
-                ?.let { info -> info.optString("url").isNotBlank() && info.optBoolean("success", true) } == true }
-        val info = (playable.firstOrNull { it.optString("resolution") == preferred } ?: playable.firstOrNull())
-            ?.getJSONObject("video_info") ?: error("当前没有可播放的视频地址")
+        val info = selectQuarkVideoInfo(data, quality) ?: error("当前没有可播放的视频地址")
         val uri = signedUri(info.getString("url"))
         val type = info.optString("hls_type")
         return QuarkPlayback(uri, (type.isNotBlank() && type != "none") ||
@@ -353,11 +355,11 @@ internal class QuarkPersonalDrive private constructor(
             if (code == 21002) error("视频正在转码，请稍后重试")
             val details = if (code == -1) "" else "，错误码 $code"
             val serverMessage = json?.optString("message").orEmpty()
-            check(status in 200..299 && code == 0 && json != null) {
-                buildString {
+            if (status !in 200..299 || code != 0 || json == null) {
+                throw QuarkApiError(code, buildString {
                     append("夸克请求失败（HTTP $status$details）")
                     if (serverMessage.isNotBlank()) append("：$serverMessage")
-                }
+                })
             }
             return json
         } finally {

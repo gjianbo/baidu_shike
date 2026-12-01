@@ -105,17 +105,17 @@
                 <TextView
                     android:id="@+id/collectorPaste"
                     android:layout_width="wrap_content"
-                    android:layout_height="30dp"
-                    android:background="@drawable/bg_chip_on"
+                    android:layout_height="32dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
                     android:clickable="true"
                     android:focusable="true"
                     android:gravity="center"
-                    android:minWidth="56dp"
-                    android:paddingStart="12dp"
-                    android:paddingEnd="12dp"
+                    android:minWidth="44dp"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="0dp"
                     android:text="粘贴"
                     android:textColor="@color/accentInk"
-                    android:textSize="11.5sp"
+                    android:textSize="12sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
@@ -129,8 +129,8 @@
                 android:hint="粘贴分享链接或整段分享文案"
                 android:inputType="textMultiLine"
                 android:lineSpacingExtra="3dp"
-                android:maxLines="5"
-                android:minHeight="112dp"
+                android:maxLines="4"
+                android:minHeight="84dp"
                 android:padding="14dp"
                 android:textColor="@color/ink"
                 android:textColorHint="@color/ink3"
@@ -148,8 +148,8 @@
 
             <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="34dp"
-                android:layout_marginTop="18dp"
+                android:layout_height="32dp"
+                android:layout_marginTop="16dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
@@ -165,24 +165,24 @@
                 <TextView
                     android:id="@+id/collectorFetchTitle"
                     android:layout_width="wrap_content"
-                    android:layout_height="30dp"
-                    android:background="@drawable/bg_chip_on"
+                    android:layout_height="32dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
                     android:clickable="true"
                     android:focusable="true"
                     android:gravity="center"
-                    android:paddingStart="12dp"
-                    android:paddingEnd="12dp"
-                    android:text="读取视频标题"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="0dp"
+                    android:text="读取标题"
                     android:textColor="@color/accentInk"
-                    android:textSize="11.5sp"
+                    android:textSize="12sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
             <EditText
                 android:id="@+id/collectorName"
                 android:layout_width="match_parent"
-                android:layout_height="50dp"
-                android:layout_marginTop="8dp"
+                android:layout_height="46dp"
+                android:layout_marginTop="6dp"
                 android:background="@drawable/bg_input"
                 android:hint="留空则默认使用视频标题"
                 android:inputType="text"
@@ -196,7 +196,7 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="18dp"
+                android:layout_marginTop="16dp"
                 android:text="保存位置"
                 android:textColor="@color/ink2"
                 android:textSize="12sp"
@@ -205,86 +205,64 @@
             <LinearLayout
                 android:id="@+id/collectorFolder"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
+                android:layout_height="48dp"
+                android:layout_marginTop="6dp"
                 android:background="@drawable/bg_input"
                 android:clickable="true"
                 android:focusable="true"
                 android:gravity="center_vertical"
-                android:minHeight="66dp"
                 android:orientation="horizontal"
-                android:padding="12dp">
-
-                <FrameLayout
-                    android:layout_width="38dp"
-                    android:layout_height="38dp"
-                    android:background="@drawable/bg_folder_icon">
-
-                    <ImageView
-                        android:layout_width="20dp"
-                        android:layout_height="20dp"
-                        android:layout_gravity="center"
-                        android:contentDescription="@null"
-                        android:src="@drawable/ic_folder"
-                        app:tint="@color/folderInk" />
-                </FrameLayout>
-
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="11dp"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:id="@+id/collectorFolderTitle"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:singleLine="true"
-                        android:textColor="@color/ink"
-                        android:textSize="13.5sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/collectorFolderSub"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="3dp"
-                        android:textColor="@color/ink3"
-                        android:textSize="11sp" />
-                </LinearLayout>
+                android:paddingStart="14dp"
+                android:paddingEnd="10dp">
 
                 <ImageView
                     android:layout_width="18dp"
                     android:layout_height="18dp"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_folder"
+                    app:tint="@color/folderInk" />
+
+                <TextView
+                    android:id="@+id/collectorFolderTitle"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp"
+                    android:layout_weight="1"
+                    android:ellipsize="middle"
+                    android:singleLine="true"
+                    android:textColor="@color/ink"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/collectorFolderSub"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
                     android:layout_marginStart="8dp"
+                    android:ellipsize="end"
+                    android:maxWidth="100dp"
+                    android:singleLine="true"
+                    android:textColor="@color/ink3"
+                    android:textSize="11sp" />
+
+                <ImageView
+                    android:layout_width="18dp"
+                    android:layout_height="18dp"
+                    android:layout_marginStart="6dp"
                     android:contentDescription="@null"
                     android:src="@drawable/ic_chevron_right"
                     app:tint="@color/ink3" />
             </LinearLayout>
 
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="4dp"
-                android:layout_marginTop="6dp"
-                android:text="按类别建子目录，如 教育 / 哲学 / 随笔"
-                android:textColor="@color/ink3"
-                android:textSize="11sp" />
-
             <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="18dp"
+                android:layout_height="52dp"
+                android:layout_marginTop="14dp"
                 android:background="@drawable/bg_soft_row"
                 android:gravity="center_vertical"
-                android:minHeight="70dp"
                 android:orientation="horizontal"
                 android:paddingStart="14dp"
-                android:paddingEnd="10dp"
-                android:paddingTop="10dp"
-                android:paddingBottom="10dp">
+                android:paddingEnd="6dp">
 
                 <LinearLayout
                     android:layout_width="0dp"
@@ -295,18 +273,18 @@
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="上传后保留本机副本"
+                        android:text="保留本机副本"
                         android:textColor="@color/ink"
-                        android:textSize="13.5sp"
+                        android:textSize="13sp"
                         android:textStyle="bold" />
 
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="3dp"
-                        android:text="默认不保留，每次可单独选择"
+                        android:layout_marginTop="1dp"
+                        android:text="默认关闭"
                         android:textColor="@color/ink3"
-                        android:textSize="11sp" />
+                        android:textSize="10.5sp" />
                 </LinearLayout>
 
                 <com.google.android.material.materialswitch.MaterialSwitch
@@ -314,7 +292,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="48dp"
                     android:layout_marginStart="10dp"
-                    android:contentDescription="上传后保留本机副本"
+                    android:contentDescription="保留本机副本"
                     android:minWidth="48dp" />
             </LinearLayout>
 

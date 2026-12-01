@@ -2,6 +2,7 @@ package com.hnwd.bdplayer
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.Dialog
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -129,6 +130,20 @@ internal fun MainActivity.collectorCanUse(provider: SourceProvider): Boolean = w
     SourceProvider.QUARK -> QuarkPersonalDrive.openSession() != null
 }
 
+internal fun MainActivity.collectorUploadTargets(
+    host: CollectorPreferencesHost,
+): Map<SourceProvider, CollectorTarget> = SourceProvider.entries.mapNotNull { provider ->
+    if (!collectorCanUse(provider)) return@mapNotNull null
+    val account = runCatching { collectorAccount(provider) }.getOrNull().orEmpty()
+    if (account.isEmpty()) return@mapNotNull null
+    val target = if (provider == CollectorTargetStore.defaultProvider(host)) {
+        CollectorTargetStore.load(host, account)
+    } else {
+        CollectorTarget(provider, account, "/", if (provider == SourceProvider.QUARK) QuarkPersonalDrive.ROOT else "", "", "")
+    }
+    provider to target
+}.toMap()
+
 private fun collectorUnavailableReason(context: Context, platform: String): String? {
     if (ExtensionDownload.available(context, platform)) return null
     val server = ForwardServerStore.load(context)?.baseUrl?.let(ForwardServerLogic::normalizeBaseUrl)
@@ -158,22 +173,15 @@ internal fun MainActivity.showCollectorSheet(sharedUrl: String? = null): Boolean
         }
     }
     val host = SettingsHostAdapter()
-    val available = listOf(SourceProvider.BAIDU, SourceProvider.QUARK).filter { collectorCanUse(it) }
+    val available = collectorUploadTargets(host)
     if (available.isEmpty()) {
         toast("请先登录百度或夸克网盘")
         return false
     }
-    val provider = CollectorTargetStore.defaultProvider(host)
-    if (provider !in available) {
-        toast("默认网盘未登录，请登录或在设置中更换默认网盘")
-        return false
-    }
-    val accountId = runCatching { collectorAccount(provider) }.getOrDefault("")
-    if (accountId.isBlank()) { toast("无法确认默认网盘账号"); return false }
-    var target = CollectorTargetStore.load(host, accountId)
+    val preferred = CollectorTargetStore.defaultProvider(host)
+    var target = available[preferred] ?: available.values.first()
 
     val ctx = this
-    val wide = resources.configuration.screenWidthDp >= 600
     val sheet = layoutInflater.inflate(R.layout.dialog_collector_sheet, null, false)
     val targetLabel = sheet.findViewById<TextView>(R.id.collectorTarget)
     val linkInput = sheet.findViewById<EditText>(R.id.collectorLink)
@@ -200,8 +208,7 @@ internal fun MainActivity.showCollectorSheet(sharedUrl: String? = null): Boolean
     fun refreshFolder() {
         val path = VideoCollectorLogic.collectorBaiduDir(target.rootDir, target.subDir)
         folderTitle.text = path.ifBlank { "/" }
-        folderSub.text = if (target.subDir.isBlank())
-            "默认根目录 · 点击选择或新建" else "本次子目录 · 点击更换"
+        folderSub.text = if (target.subDir.isBlank()) "默认" else "本次子目录"
     }
     fun refreshSupportedPlatforms() {
         val config = ForwardServerStore.load(ctx)
@@ -280,23 +287,28 @@ internal fun MainActivity.showCollectorSheet(sharedUrl: String? = null): Boolean
         }
     }
 
+    val dialog = android.app.Dialog(ctx).apply {
+        requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+    }
     var folderTrail: List<Pair<String, String>>? = null
+    var folderPicker: Dialog? = null
     folderRow.setOnClickListener {
-        val provider = target.provider
-        ctx.openCollectorFolderPicker(
-            target, currentAccount = { if (collectorCanUse(provider)) collectorAccount(provider) else "" },
-            folderTrail = folderTrail, onTrail = { folderTrail = it },
-        ) { path, fid ->
-            val relative = VideoCollectorLogic.collectorRelativeDir(target.rootDir, path)
+        folderPicker = ctx.openCollectorFolderPicker(
+            target, currentAccount = { provider ->
+                if (collectorCanUse(provider)) collectorAccount(provider) else ""
+            },
+            availableTargets = available, folderTrail = folderTrail,
+            onTrail = { if (dialog.isShowing) folderTrail = it },
+        ) { picked, path, fid ->
+            if (!dialog.isShowing) return@openCollectorFolderPicker
+            val relative = VideoCollectorLogic.collectorRelativeDir(picked.rootDir, path)
                 ?: return@openCollectorFolderPicker
-            target = target.copy(subDir = relative, subFolderId = if (relative.isEmpty()) "" else fid)
+            target = picked.copy(subDir = relative, subFolderId = if (relative.isEmpty()) "" else fid)
+            refreshTarget()
             refreshFolder()
         }
     }
 
-    val dialog = android.app.Dialog(ctx).apply {
-        requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
-    }
     close.setOnClickListener { dialog.dismiss() }
     cancel.setOnClickListener { dialog.dismiss() }
     start.setOnClickListener {
@@ -336,8 +348,11 @@ internal fun MainActivity.showCollectorSheet(sharedUrl: String? = null): Boolean
 
     existing?.dismiss()
     collectorSheetDialog = dialog
-    dialog.setOnDismissListener { if (collectorSheetDialog === dialog) collectorSheetDialog = null }
-    ctx.showCollectorSheetDialog(dialog, sheet, wide, 504, 0.94f, 780)
+    dialog.setOnDismissListener {
+        folderPicker?.dismiss()
+        if (collectorSheetDialog === dialog) collectorSheetDialog = null
+    }
+    ctx.showCollectorSheetDialog(dialog, sheet, 504, 0.94f, 780)
     return dialog.isShowing
 }
 
@@ -347,37 +362,67 @@ internal fun MainActivity.showCollectorSheet(sharedUrl: String? = null): Boolean
 
 /* 分享相关弹窗共用容器：手机底部，平板右侧。 */
 internal fun Activity.showCollectorSheetDialog(
-    dialog: android.app.Dialog,
+    dialog: Dialog,
     sheet: View,
-    wide: Boolean,
     widthDp: Int,
     phoneHeightFraction: Float? = null,
     phoneMaxHeightDp: Int = 780,
+    centerOnWide: Boolean = false,
 ) {
-    val preferredPhoneHeight = phoneHeightFraction?.let {
-        dp(minOf((resources.configuration.screenHeightDp * it).roundToInt(), phoneMaxHeightDp))
-    }
-    val frame = if (!wide && preferredPhoneHeight != null) {
-        object : FrameLayout(this) {
-            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-                // ADJUST_RESIZE 缩小窗口时，也缩小面板本身，避免固定高度的子视图被键盘裁住。
-                val height = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED) {
-                    preferredPhoneHeight
-                } else {
-                    minOf(preferredPhoneHeight, MeasureSpec.getSize(heightMeasureSpec))
-                }
-                getChildAt(0).layoutParams.height = height
-                super.onMeasure(widthMeasureSpec, heightMeasureSpec)
-            }
+    lateinit var frame: FrameLayout
+    fun updateWindow() {
+        val config = resources.configuration
+        val wide = hasWideWindow
+        val gutter = if (wide) dp(12) else 0
+        frame.setPadding(gutter, gutter, gutter, gutter)
+        sheet.setBackgroundResource(if (wide) R.drawable.bg_sheet_floating else R.drawable.bg_search_sheet)
+        sheet.elevation = if (wide) dp(18).toFloat() else 0f
+        dialog.window?.apply {
+            setDimAmount(if (wide) 0.26f else 0.42f)
+            setGravity(when {
+                wide && centerOnWide -> Gravity.CENTER
+                wide -> Gravity.END or Gravity.TOP
+                else -> Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            })
+            setWindowAnimations(when {
+                wide && centerOnWide -> 0
+                wide -> R.style.RightSheetAnimation
+                else -> R.style.SearchSheetAnimation
+            })
+            setLayout(
+                if (wide) dp(minOf(widthDp, config.screenWidthDp)) else ViewGroup.LayoutParams.MATCH_PARENT,
+                when {
+                    wide && centerOnWide -> dp(minOf(phoneMaxHeightDp, config.screenHeightDp - 36).coerceAtLeast(1))
+                    wide -> ViewGroup.LayoutParams.MATCH_PARENT
+                    else -> ViewGroup.LayoutParams.WRAP_CONTENT
+                },
+            )
         }
-    } else {
-        FrameLayout(this)
     }
-    if (wide) frame.setPadding(dp(12), dp(12), dp(12), dp(12))
-    val height = if (wide) ViewGroup.LayoutParams.MATCH_PARENT
-        else preferredPhoneHeight ?: ViewGroup.LayoutParams.WRAP_CONTENT
-    frame.addView(sheet, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, height))
-    if (!wide && preferredPhoneHeight != null) {
+    frame = object : FrameLayout(this) {
+        override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+            super.onConfigurationChanged(newConfig)
+            post { if (dialog.isShowing) updateWindow() }
+        }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val height = when {
+                hasWideWindow -> ViewGroup.LayoutParams.MATCH_PARENT
+                phoneHeightFraction == null -> ViewGroup.LayoutParams.WRAP_CONTENT
+                else -> {
+                    val preferred = dp(minOf(
+                        (resources.configuration.screenHeightDp * phoneHeightFraction).roundToInt(), phoneMaxHeightDp,
+                    ))
+                    if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED) preferred
+                    else minOf(preferred, MeasureSpec.getSize(heightMeasureSpec))
+                }
+            }
+            sheet.layoutParams.height = height
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        }
+    }
+    frame.addView(sheet, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    if (phoneHeightFraction != null) {
         sheet.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
             if (bottom - top < oldBottom - oldTop) {
                 val input = sheet.findFocus() as? EditText ?: return@addOnLayoutChangeListener
@@ -389,44 +434,38 @@ internal fun Activity.showCollectorSheetDialog(
             }
         }
     }
-    sheet.setBackgroundResource(if (wide) R.drawable.bg_sheet_floating else R.drawable.bg_search_sheet)
     sheet.clipToOutline = true
-    sheet.elevation = if (wide) dp(18).toFloat() else 0f
     dialog.setContentView(frame)
     dialog.window?.apply {
         setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-        setDimAmount(if (wide) 0.26f else 0.42f)
-        setGravity(if (wide) Gravity.RIGHT or Gravity.TOP else Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
         @Suppress("DEPRECATION")
         setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
             android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
-        setWindowAnimations(if (wide) R.style.RightSheetAnimation else R.style.SearchSheetAnimation)
     }
     dialog.setCanceledOnTouchOutside(true)
+    updateWindow()
     dialog.show()
-    dialog.window?.setLayout(
-        if (wide) dp(widthDp) else ViewGroup.LayoutParams.MATCH_PARENT,
-        if (wide) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT,
-    )
+    updateWindow()
 }
 
-private fun Activity.openCollectorFolderPicker(
-    target: CollectorTarget,
-    currentAccount: () -> String,
+internal fun Activity.openCollectorFolderPicker(
+    initialTarget: CollectorTarget,
+    currentAccount: (SourceProvider) -> String,
     choosingRoot: Boolean = false,
+    availableTargets: Map<SourceProvider, CollectorTarget> = emptyMap(),
     folderTrail: List<Pair<String, String>>? = null,
     onTrail: (List<Pair<String, String>>) -> Unit = {},
-    onPick: (String, String) -> Unit,
-) {
+    onPick: (CollectorTarget, String, String) -> Unit,
+): Dialog {
     val ctx = this
-    val root = target.rootDir to target.rootFolderId
-    val initial = folderTrail ?: (listOf(root) + if (target.subDir.isBlank()) emptyList() else listOf(
-        VideoCollectorLogic.collectorBaiduDir(target.rootDir, target.subDir) to target.uploadFolderId,
+    var target = initialTarget
+    fun CollectorTarget.root() = rootDir to rootFolderId
+    val initial = folderTrail ?: (listOf(target.root()) + if (target.subDir.isBlank()) emptyList() else listOf(
+        target.uploadDir to target.uploadFolderId,
     ))
-    var stack = listOf(root)
+    var stack = listOf(target.root())
     var hasLoaded = false
-    val wide = resources.configuration.screenWidthDp >= 600
     val sheet = layoutInflater.inflate(R.layout.dialog_collector_folder, null, false)
     val title = sheet.findViewById<TextView>(R.id.collectorFolderDialogTitle)
     val pathLabel = sheet.findViewById<TextView>(R.id.collectorFolderPath)
@@ -444,16 +483,18 @@ private fun Activity.openCollectorFolderPicker(
     val dialog = android.app.Dialog(ctx).apply {
         requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
     }
+    var namingDialog: AlertDialog? = null
+    dialog.setOnDismissListener { namingDialog?.dismiss() }
     dialog.setCanceledOnTouchOutside(true)
     close.setOnClickListener { dialog.dismiss() }
     cancel.setOnClickListener { dialog.dismiss() }
     ctx.showCollectorSheetDialog(
-        dialog, sheet, wide, widthDp = 584,
-        phoneHeightFraction = 0.9f, phoneMaxHeightDp = 740,
+        dialog, sheet, widthDp = 584,
+        phoneHeightFraction = 0.9f, phoneMaxHeightDp = 740, centerOnWide = true,
     )
     var revision = 0
     fun select(path: String, fid: String) {
-        if (runCatching(currentAccount).getOrNull() != target.accountId) {
+        if (runCatching { currentAccount(target.provider) }.getOrNull() != target.accountId) {
             toast("网盘账号已变更，请重新打开目录选择")
             dialog.dismiss()
             return
@@ -465,7 +506,7 @@ private fun Activity.openCollectorFolderPicker(
         }
         dialog.dismiss()
         onTrail(stack)
-        onPick(path, fid)
+        onPick(target, path, fid)
     }
     fun setFolderControls(enabled: Boolean) {
         up.isEnabled = enabled && stack.size > 1
@@ -478,11 +519,17 @@ private fun Activity.openCollectorFolderPicker(
     fun render(next: List<Pair<String, String>> = stack) {
         val version = ++revision
         val (path, fid) = next.last()
+        val provider = target.provider
+        if (runCatching { currentAccount(provider) }.getOrNull() != target.accountId) {
+            toast("网盘账号已变更，请重新打开目录选择")
+            dialog.dismiss()
+            return
+        }
         status.text = "正在读取目录…"
         status.setOnClickListener(null)
         setFolderControls(false)
         AppIo.execute {
-            val result = runCatching { collectorListDirs(target.provider, path, fid) }
+            val result = runCatching { collectorListDirs(provider, path, fid) }
             ctx.runOnUiThread {
                 if (!dialog.isShowing || version != revision) return@runOnUiThread
                 result.onFailure {
@@ -513,7 +560,40 @@ private fun Activity.openCollectorFolderPicker(
             }
         }
     }
-    pathLabel.text = "当前位置：${root.first}"
+    val providers = sheet.findViewById<android.widget.LinearLayout>(R.id.collectorFolderProviders)
+    if (availableTargets.size > 1) {
+        providers.visibility = View.VISIBLE
+        val buttons = linkedMapOf<SourceProvider, TextView>()
+        val trails = mutableMapOf(initialTarget.provider to initial)
+        fun paintProviders() {
+            buttons.forEach { (provider, button) ->
+                button.isSelected = target.provider == provider
+                button.setBackgroundResource(if (button.isSelected) R.drawable.bg_chip_on else R.drawable.bg_chip)
+                button.setTextColor(color(if (button.isSelected) R.color.accentInk else R.color.ink2))
+            }
+        }
+        availableTargets.forEach { (provider, next) ->
+            val button = headAction(TransferSession.providerName(provider) + "网盘") {
+                if (target.provider == provider) return@headAction
+                if (runCatching { currentAccount(provider) }.getOrNull() != next.accountId) {
+                    toast("网盘账号已变更，请重新打开目录选择")
+                    return@headAction
+                }
+                if (hasLoaded) trails[target.provider] = stack
+                target = if (provider == initialTarget.provider) initialTarget else next
+                stack = listOf(target.root())
+                hasLoaded = false
+                list.adapter = ArrayAdapter(ctx, android.R.layout.simple_list_item_1, emptyList<String>())
+                pathLabel.text = "当前位置：${target.rootDir}"
+                paintProviders()
+                render(trails[provider] ?: stack)
+            }
+            buttons[provider] = button
+            providers.addView(button, android.widget.LinearLayout.LayoutParams(-2, dp(44)).apply { marginEnd = dp(8) })
+        }
+        paintProviders()
+    }
+    pathLabel.text = "当前位置：${target.rootDir}"
     confirm.setOnClickListener { val (path, fid) = stack.last(); select(path, fid) }
     up.setOnClickListener { render(if (stack.size > 1) stack.dropLast(1) else stack) }
     create.setOnClickListener {
@@ -521,21 +601,28 @@ private fun Activity.openCollectorFolderPicker(
         val input = EditText(ctx).apply { hint = "文件夹名称"; isSingleLine = true }
         val naming = AlertDialog.Builder(ctx).setTitle("新建文件夹").setView(input)
             .setNegativeButton("取消", null).setPositiveButton("创建", null).show()
+        namingDialog = naming
+        naming.setOnDismissListener { if (namingDialog === naming) namingDialog = null }
         naming.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            if (!dialog.isShowing) {
+                naming.dismiss()
+                return@setOnClickListener
+            }
             val name = input.text.toString().trim()
             val error = diskNameError(name)
             if (error != null) { input.error = error; return@setOnClickListener }
-            if (runCatching(currentAccount).getOrNull() != target.accountId) {
+            if (runCatching { currentAccount(target.provider) }.getOrNull() != target.accountId) {
                 toast("网盘账号已变更，请重新打开目录选择")
                 naming.dismiss(); dialog.dismiss(); return@setOnClickListener
             }
             naming.dismiss()
             val version = ++revision
+            val provider = target.provider
             setFolderControls(false)
             status.setOnClickListener(null)
             status.text = "正在新建文件夹…"
             AppIo.execute {
-                val result = runCatching { collectorCreateDir(target.provider, path, fid, name) }
+                val result = runCatching { collectorCreateDir(provider, path, fid, name) }
                 ctx.runOnUiThread {
                     if (!dialog.isShowing || version != revision) return@runOnUiThread
                     result.onSuccess { (createdPath, createdFid) ->
@@ -547,6 +634,7 @@ private fun Activity.openCollectorFolderPicker(
         }
     }
     render(initial)
+    return dialog
 }
 
 /** 只列一层子目录；返回 (显示名, 完整路径, fid)。百度 fid 不用，传空。 */
@@ -656,8 +744,7 @@ internal fun Activity.showCollectorSettings(
     val dialog = android.app.Dialog(this)
     dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
     bindCollectorPanel(settingsHost, panel, dialog, accountFor)
-    val wide = resources.configuration.screenWidthDp >= 600
-    showCollectorSheetDialog(dialog, panel, wide, widthDp = 504)
+    showCollectorSheetDialog(dialog, panel, widthDp = 504)
 }
 
 private fun Activity.bindCollectorPanel(
@@ -695,7 +782,7 @@ private fun Activity.bindCollectorPanel(
             return@setOnClickListener
         }
         val target = CollectorTarget(provider, account, "/", QuarkPersonalDrive.ROOT, "", "")
-        openCollectorFolderPicker(target, currentAccount = { accountFor(provider) }, choosingRoot = true) { path, fid ->
+        openCollectorFolderPicker(target, currentAccount = accountFor, choosingRoot = true) { _, path, fid ->
             CollectorTargetStore.saveRoot(settingsHost, provider, path, fid)
             refresh()
         }

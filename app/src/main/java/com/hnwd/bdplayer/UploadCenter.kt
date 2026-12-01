@@ -10,6 +10,7 @@ import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicLong
@@ -88,20 +89,106 @@ internal object UploadCenter {
             require(sources.single() == expectedUri) { "上传 URI 与暂存源文件不一致" }
             source
         }
-        val tasks = sources.map { uri ->
+        return enqueueSources(app, sources.map { it to owned }, dir, folderId, provider, accountId)
+    }
+
+    /** 已确认的分享由队列接手，页面重建不会丢掉正在暂存的批次。 */
+    fun prepareSharedUpload(
+        context: Context, sources: List<Uri>, dir: String,
+        folderId: String, provider: SourceProvider, accountId: String,
+        onResult: (Result<Boolean>) -> Unit,
+    ) {
+        val app = context.applicationContext
+        AppIo.execute {
+            val staged = runCatching { stageSharedSources(app, sources, accountId) }
+            main.post {
+                onResult(staged.mapCatching { localFiles ->
+                    val ids = try {
+                        enqueueShared(app, localFiles, dir, folderId, provider, accountId)
+                    } catch (error: Exception) {
+                        AppIo.execute { localFiles.forEach(CollectorUploadSource::delete) }
+                        throw error
+                    }
+                    startQueued(app, ids)
+                })
+            }
+        }
+    }
+
+    fun startQueued(context: Context, ids: List<Long>): Boolean {
+        if (ids.isEmpty()) return false
+        if (serviceReady) return true
+        return runCatching { UploadForegroundService.start(context) }.onFailure {
+            ids.forEach { id -> failQueued(context, id, "无法启动后台上传，请返回应用后重试") }
+        }.isSuccess
+    }
+
+    /** 系统分享通常只给临时授权，先复制完整批次再接受上传任务。 */
+    private fun stageSharedSources(context: Context, sources: List<Uri>, accountId: String): List<CollectorUploadSource> {
+        val cache = context.cacheDir
+        val accountDirectory = AccountScope.key("v", accountId)
+        val parent = File(cache, "collector/$accountDirectory")
+        check(parent.mkdirs() || parent.isDirectory) { "无法创建上传暂存目录" }
+        val staged = mutableListOf<CollectorUploadSource>()
+        try {
+            sources.forEach { uri ->
+                val name = displayName(context, uri).replace('/', '_').replace(0.toChar(), '_')
+                val fileName = name.takeIf {
+                    it != "." && it != ".." && it.toByteArray(Charsets.UTF_8).size <= 255
+                } ?: UploadLogic.cacheFileName(name)
+                val job = Files.createTempDirectory(parent.toPath(), "job-").toFile()
+                val file = File(job, fileName)
+                try {
+                    copySource(context, uri, file) {}
+                    staged += CollectorUploadSource.validate(cache, accountDirectory, file)
+                } catch (error: Exception) {
+                    file.delete()
+                    job.delete()
+                    throw error
+                }
+            }
+        } catch (error: Exception) {
+            staged.forEach(CollectorUploadSource::delete)
+            throw error
+        }
+        return staged
+    }
+
+    private fun enqueueShared(
+        context: Context, sources: List<CollectorUploadSource>, dir: String,
+        folderId: String, provider: SourceProvider, accountId: String,
+    ): List<Long> {
+        val app = context.applicationContext
+        val owned = sources.map { source ->
+            val validated = CollectorUploadSource.validate(app.cacheDir, AccountScope.key("v", accountId), source.file)
+            FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", validated.file) to validated
+        }
+        return enqueueSources(app, owned, dir, folderId, provider, accountId)
+    }
+
+    private fun enqueueSources(
+        app: Context, sources: List<Pair<Uri, CollectorUploadSource?>>, dir: String,
+        folderId: String, provider: SourceProvider, accountId: String,
+    ): List<Long> {
+        require(accountId.isNotBlank())
+        val tasks = sources.map { (uri, owned) ->
             val id = seq.updateAndGet { previous -> maxOf(previous + 1, System.currentTimeMillis() * 1000) }
             Task(id, uri, dir, folderId, provider, accountId, ownedSource = owned)
         }
         val now = System.currentTimeMillis()
         val ids = tasks.map { it.id }.toSet()
-        if (owned != null) require(ownedSources.add(owned.file)) { "暂存源文件已加入上传队列" }
+        val acquired = mutableListOf<File>()
         try {
-            require(owned == null || owned.file.isFile) { "暂存源文件已不存在" }
+            tasks.mapNotNull { it.ownedSource?.file }.forEach { file ->
+                require(file.isFile) { "暂存源文件已不存在" }
+                require(ownedSources.add(file)) { "暂存源文件已加入上传队列" }
+                acquired += file
+            }
             liveIds = liveIds + ids
             UploadStore.begin(app, tasks.map { task ->
                 UploadRecord(
                     id = task.id,
-                    name = sourceName(task.source),
+                    name = task.ownedSource?.file?.name ?: sourceName(task.source),
                     dir = dir,
                     sizeBytes = -1,
                     createdAt = now,
@@ -115,7 +202,7 @@ internal object UploadCenter {
             })
         } catch (error: Exception) {
             liveIds = liveIds - ids
-            owned?.let { ownedSources.remove(it.file) }
+            acquired.forEach { ownedSources.remove(it) }
             throw error
         }
         queue.addAll(tasks)
@@ -371,11 +458,7 @@ internal object UploadCenter {
         }
 
         checkActive()
-        val resolver = app.contentResolver
-        val name = runCatching {
-            resolver.query(task.source, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-                ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
-        }.getOrNull()?.takeIf { it.isNotBlank() } ?: sourceName(task.source)
+        val name = displayName(app, task.source)
         val dir = File(app.cacheDir, "uploads").apply { mkdirs() }
         // 同一条记录可立即重试。旧回调只能清理旧尝试的文件。
         val file = File(dir, "${task.id}-${task.attempt}-${UploadLogic.cacheFileName(name)}")
@@ -386,18 +469,7 @@ internal object UploadCenter {
             }
         }
         try {
-            val input = resolver.openInputStream(task.source) ?: throw IOException("无法读取所选文件")
-            input.use { src ->
-                file.outputStream().use { dst ->
-                    val buffer = ByteArray(64 * 1024)
-                    while (true) {
-                        checkActive()
-                        val count = src.read(buffer)
-                        if (count < 0) break
-                        dst.write(buffer, 0, count)
-                    }
-                }
-            }
+            copySource(app, task.source, file, ::checkActive)
             checkActive()
             return StagedFile(file, name)
         } catch (error: Exception) {
@@ -405,9 +477,29 @@ internal object UploadCenter {
             throw error
         }
     }
+
+    private fun displayName(context: Context, uri: Uri): String = runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+    }.getOrNull()?.takeIf { it.isNotBlank() } ?: sourceName(uri)
+
+    private fun copySource(context: Context, uri: Uri, file: File, checkActive: () -> Unit) {
+        val input = context.contentResolver.openInputStream(uri) ?: throw IOException("无法读取所选文件")
+        input.use { src ->
+            file.outputStream().use { dst ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    checkActive()
+                    val count = src.read(buffer)
+                    if (count < 0) break
+                    dst.write(buffer, 0, count)
+                }
+            }
+        }
+    }
 }
 
-/** 唯一可移交的源：本账号收集缓存中单个 job 目录的普通文件。 */
+/** 可由上传队列接管的私有暂存文件，每个文件使用独立的 job 目录。 */
 internal class CollectorUploadSource private constructor(val file: File, private val job: File) {
     fun delete() {
         // 绝不递归清理，也不跟随移交后被替换的符号链接。

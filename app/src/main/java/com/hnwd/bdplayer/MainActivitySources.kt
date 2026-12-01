@@ -1,8 +1,11 @@
 package com.hnwd.bdplayer
 
 import android.net.Uri
+import android.view.View
 import android.webkit.CookieManager
 import android.widget.EditText
+import android.widget.ImageView
+import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import org.json.JSONArray
 import org.json.JSONObject
@@ -36,7 +39,7 @@ internal fun MainActivity.playbackAccount(entry: PanEntry): String =
     if (entry.provider == SourceProvider.QUARK) AccountScope.current else verifiedAccount
 
 
-/** 当前页面按哪个网盘算会话：网盘页看 diskProvider，首页/群组看活跃来源前缀。 */
+/** 网盘页使用所选网盘，首页和来源页使用各自目录的网盘。 */
 internal fun MainActivity.currentPageProvider(): SourceProvider =
     if (screen == Screen.DISK) DriveSourceRouter.diskProvider()
     else DriveSourceRouter.providerOf(DriveSourceRouter.activeSourceId())
@@ -50,8 +53,11 @@ internal fun MainActivity.hasActiveSession(p: SourceProvider = currentPageProvid
     }
 
 
-internal fun MainActivity.groupTabLabel() =
-    if (providerOfSourceId(gid) == SourceProvider.QUARK) "监控目录" else "群组"
+internal fun MainActivity.groupTabLabel() = when (inferSourceKind(gid, providerOfSourceId(gid))) {
+    SourceKind.DIRECTORY -> if (providerOfSourceId(gid) == SourceProvider.QUARK) "监控目录" else "关注目录"
+    SourceKind.CONTACT -> "联系人"
+    SourceKind.GROUP -> "群组"
+}
 
 
 // 百度沿用原群号，保持接口参数、缓存和历史记录一致；夸克使用独立的前缀。
@@ -105,6 +111,141 @@ internal fun MainActivity.readActiveSource(): String {
 
 internal fun MainActivity.shareSources(): List<ShareSource> = storedShareSources().distinctBy { it.id }
 
+
+internal fun isBaiduAddressSource(id: String): Boolean =
+    id.isNotEmpty() && providerOfSourceId(id) == SourceProvider.BAIDU && sourceKindOf(id) != SourceKind.DIRECTORY
+
+internal fun MainActivity.openAddressBook() {
+    addressBookOpen = true
+    homeSourceLibraryOpen = false
+    tabFolders.remove(Screen.GROUPS)
+    tabScroll.remove(Screen.GROUPS)
+    if (screen == Screen.GROUPS) {
+        clearSelectionIfActive()
+        folders.clear()
+        contentScroll.scrollTo(0, 0)
+    }
+    showScreen(Screen.GROUPS)
+}
+
+internal fun MainActivity.openPersonalDrive() {
+    val provider = if (addressBookOpen) SourceProvider.BAIDU else providerOfSourceId(gid)
+    if (screen == Screen.GROUPS && diskProvider != provider) applyDiskProvider(provider)
+    else showScreen(Screen.DISK)
+}
+
+internal fun MainActivity.backFromDriveSource() {
+    when {
+        homeSourceLibraryOpen -> showScreen(Screen.HOME)
+        !addressBookOpen && isBaiduAddressSource(gid) -> openAddressBook()
+        else -> openPersonalDrive()
+    }
+}
+
+internal fun MainActivity.renderAddressBook() {
+    updateNav()
+    title.text = "通讯录"
+    appSub.visibility = View.GONE
+    filterBar.visibility = View.GONE
+    status.text = ""
+    if (!hasActiveSession(SourceProvider.BAIDU)) {
+        content.addView(addressHint("登录百度网盘后，这里会列出可直接浏览的群组与联系人。"))
+        content.addView(addressOutlineAction("登录百度网盘") { showLoginDialog() })
+        return
+    }
+    val sources = shareSources().filter { isBaiduAddressSource(it.id) }
+    val groups = sources.filter { sourceKindOf(it.id) == SourceKind.GROUP }
+    val contacts = sources.filter { sourceKindOf(it.id) == SourceKind.CONTACT }
+    if (sources.isEmpty()) {
+        content.addView(addressHint("还没有添加群组或联系人。从百度通讯录里挑几个，以后就能直接在拾课浏览。"))
+    } else {
+        renderAddressSection("群组", "个", groups, R.drawable.bg_fmt_folder, R.drawable.ic_users, R.color.folderInk)
+        renderAddressSection("联系人", "位", contacts, R.drawable.bg_accent_icon, R.drawable.ic_person, R.color.accentInk)
+    }
+    // 添加动作放到底部，和「打开目录」同一套描边按钮，不再跟列表条目抢样式。
+    content.addView(addressOutlineAction("选择群组与联系人") { discoverAddressBook() }.apply {
+        (layoutParams as? android.widget.LinearLayout.LayoutParams)?.topMargin = dp(22)
+    })
+}
+
+
+private fun MainActivity.addressHint(text: String) = label(text, 12.5f).apply {
+    setTextColor(color(R.color.ink3))
+    setPadding(0, dp(16), 0, dp(2))
+}
+
+
+private fun MainActivity.addressOutlineAction(text: String, action: () -> Unit) = TextView(this).apply {
+    this.text = text
+    textSize = 13.5f
+    gravity = android.view.Gravity.CENTER
+    setTypeface(typeface, android.graphics.Typeface.BOLD)
+    setTextColor(color(R.color.ink))
+    setBackgroundResource(R.drawable.bg_outline_button)
+    isClickable = true
+    setOnClickListener { action() }
+    layoutParams = android.widget.LinearLayout.LayoutParams(-1, dp(46)).apply { topMargin = dp(12) }
+}
+
+
+/** 一个分组：小标题 + 条数 + 卡片内行式条目（图标 / 名称 / 状态 / 箭头）。 */
+private fun MainActivity.renderAddressSection(
+    heading: String,
+    unit: String,
+    members: List<ShareSource>,
+    iconBackground: Int,
+    iconRes: Int,
+    iconTint: Int,
+) {
+    val head = row().apply {
+        gravity = android.view.Gravity.CENTER_VERTICAL
+        setPadding(0, dp(20), 0, dp(8))
+    }
+    head.addView(TextView(this).apply {
+        text = heading
+        textSize = 13f
+        setTypeface(typeface, android.graphics.Typeface.BOLD)
+        setTextColor(color(R.color.ink))
+        layoutParams = android.widget.LinearLayout.LayoutParams(0, -2, 1f)
+    })
+    head.addView(TextView(this).apply {
+        text = "${members.size} $unit"
+        textSize = 11.5f
+        setTextColor(color(R.color.ink3))
+    })
+    content.addView(head)
+    if (members.isEmpty()) {
+        content.addView(addressHint("暂无$heading"))
+        return
+    }
+    val card = column().apply { setBackgroundResource(R.drawable.bg_rec_card) }
+    members.forEachIndexed { index, source ->
+        val cell = layoutInflater.inflate(R.layout.item_address_source, card, false)
+        cell.findViewById<ImageView>(R.id.addressIcon).apply {
+            setImageResource(iconRes)
+            setBackgroundResource(iconBackground)
+            setColorFilter(color(iconTint))
+        }
+        cell.findViewById<TextView>(R.id.addressName).text = source.name
+        // 只显示有信息量的状态，避免在「群组」小标题下再重复一遍「群组」。
+        val marks = buildList {
+            if (source.id == homeMonitorId) add("首页来源")
+            if (source.id == gid) add("当前浏览")
+        }
+        cell.findViewById<TextView>(R.id.addressMeta).apply {
+            text = marks.joinToString(" · ")
+            visibility = if (marks.isEmpty()) View.GONE else View.VISIBLE
+        }
+        cell.findViewById<View>(R.id.addressDivider).visibility =
+            if (index == members.lastIndex) View.GONE else View.VISIBLE
+        cell.setOnClickListener {
+            addressBookOpen = false
+            selectSource(source)
+        }
+        card.addView(cell)
+    }
+    content.addView(card)
+}
 
 internal fun MainActivity.chooseSource() {
     val sources = shareSources()
@@ -185,209 +326,247 @@ private const val BAIDU_SOURCE_DIRECTORY = "baidu-directory"
  * 网盘目录来源：只列我的百度网盘根目录下的**一级子目录**，多选勾选，最多
  * [MAX_BAIDU_DIR_SOURCES] 个。与夸克监控目录同形态 —— 不递归、不下钻、不选根目录本身。
  */
-internal fun MainActivity.manageBaiduDirectorySources() {
-    if (!ready || !hasVerifiedAccount()) {
-        toast("请先确认百度网盘登录")
+private const val QUARK_DIRECTORY_LIMIT = 5
+
+internal fun MainActivity.manageBaiduDirectorySources() = chooseDirectorySources(setOf(SourceProvider.BAIDU))
+
+internal fun MainActivity.manageQuarkSources() = chooseDirectorySources(setOf(SourceProvider.QUARK))
+
+internal fun MainActivity.chooseHomeDirectories() = chooseDirectorySources(SourceProvider.entries.toSet())
+
+private fun MainActivity.chooseDirectorySources(providers: Set<SourceProvider>) {
+    val quarkAccount = if (SourceProvider.QUARK in providers) {
+        runCatching { collectorAccount(SourceProvider.QUARK) }.getOrNull()
+    } else null
+    val active = providers.filter { provider ->
+        hasActiveSession(provider) && (provider != SourceProvider.QUARK || quarkAccount != null)
+    }
+    if (active.isEmpty()) {
+        if (isHomeRoot()) showScreen(Screen.SETTINGS)
+        else toast("请先登录网盘")
         return
     }
-    val account = verifiedAccount
-    val probe = accountProbeId
-    val browseRequest = requestId
-    fun sameAccount() = probe == accountProbeId && account == verifiedAccount && hasVerifiedAccount()
-    fun isCurrent() = !isDestroyed && !isFinishing && sameAccount() && browseRequest == requestId
+    val account = AccountScope.current
+    val origin = screen
+    val originFolders = folders.toList()
+    val request = requestId
+    fun sameAccount() = AccountScope.current == account &&
+        (SourceProvider.BAIDU !in active || hasActiveSession(SourceProvider.BAIDU)) &&
+        (SourceProvider.QUARK !in active || (quarkAccount != null && runCatching {
+            collectorAccount(SourceProvider.QUARK)
+        }.getOrNull() == quarkAccount))
+    fun current() = !isDestroyed && !isFinishing && request == requestId && sameAccount()
+    val choices = mutableListOf<SheetChoice>()
+    val loaded = mutableSetOf<SourceProvider>()
+    val messages = mutableListOf<String>()
+    val originIsHome = isHomeRoot()
+    toast("正在读取网盘目录…")
+
+    fun show() {
+        if (!current()) return
+        val unavailable = providers - active.toSet()
+        if (unavailable.isNotEmpty()) {
+            messages += unavailable.joinToString("、") { TransferSession.providerName(it) + "网盘" } + "未登录"
+        }
+        if (choices.isEmpty()) {
+            toast(messages.firstOrNull() ?: "网盘根目录没有子文件夹")
+            return
+        }
+        showChoiceSheet(
+            title = if (originIsHome) "选网盘目录" else "管理网盘目录",
+            subtitle = (listOf("选择要添加到拾课的一级目录") + messages).joinToString("\n"),
+            choices = choices,
+            multi = true,
+            confirmLabel = "保存",
+            groupLimits = mapOf("百度网盘" to MAX_BAIDU_DIR_SOURCES, "夸克网盘" to QUARK_DIRECTORY_LIMIT),
+            onConfirm = confirm@{ selected ->
+                if (!sameAccount() || isFinishing || isDestroyed ||
+                    screen != origin || folders != originFolders) return@confirm
+                val picked = selected.mapNotNull { it.tag as? ShareSource }
+                val retained = shareSources().filterNot {
+                    it.provider in loaded && sourceKindOf(it.id) == SourceKind.DIRECTORY
+                }
+                savePickedSources(retained + picked, picked, originIsHome)
+                toast("已保存 ${picked.size} 个网盘目录")
+            },
+        )
+    }
+
+    fun loadQuark() {
+        if (!current()) return
+        if (SourceProvider.QUARK !in active) {
+            show()
+            return
+        }
+        val session = QuarkPersonalDrive.openSession()
+        AppIo.execute {
+            val result = runCatching {
+                checkNotNull(session)
+                val files = linkedMapOf<String, QuarkFile>()
+                var number = 1
+                do {
+                    val page = session.execute(session.list(QuarkPersonalDrive.ROOT, number++, 100))
+                    val previousSize = files.size
+                    page.items.forEach { files[it.id] = it }
+                    check(!page.hasMore || files.size > previousSize)
+                } while (page.hasMore)
+                files.values.filter { it.directory }
+            }
+            runOnUiThread {
+                if (!current()) return@runOnUiThread
+                result.onSuccess { files ->
+                    val configured = shareSources().filter { it.provider == SourceProvider.QUARK }.associateBy { it.id }
+                    val discovered = files.map {
+                        ShareSource(qualifySourceId(SourceProvider.QUARK, it.id), it.name,
+                            provider = SourceProvider.QUARK, kind = SourceKind.DIRECTORY)
+                    }
+                    choices += (discovered + configured.values).distinctBy { it.id }.map {
+                        SheetChoice(it.name, checked = it.id in configured, tag = it, group = "夸克网盘")
+                    }
+                    loaded += SourceProvider.QUARK
+                }.onFailure { messages += "夸克网盘目录读取失败" }
+                show()
+            }
+        }
+    }
+
+    if (SourceProvider.BAIDU !in active) {
+        loadQuark()
+        return
+    }
     val listing = BaiduDirectoryListing()
     fun failed() {
-        if (isCurrent()) toast("读取网盘目录失败，请重试")
+        if (!current()) return
+        messages += "百度网盘目录读取失败"
+        loadQuark()
+    }
+    fun complete(incomplete: Boolean) {
+        val configured = shareSources().filter { it.provider == SourceProvider.BAIDU && isDirectorySource(it.id) }
+        choices += baiduDirectoryChoices(listing.directories, configured, incomplete).map { choice ->
+            val path = choice.tag as String
+            choice.copy(tag = ShareSource(directorySourceId(path), choice.title, kind = SourceKind.DIRECTORY, path = path),
+                group = "百度网盘")
+        }
+        loaded += SourceProvider.BAIDU
+        if (incomplete) messages += "百度网盘只返回了部分目录"
+        loadQuark()
     }
     fun loadPage(drive: BaiduPersonalDrive, number: Int) {
         val request = drive.list("/", number, 100)
-        load(
-            request.url, lane = RequestLane.DIRECTORY_PICKER,
-            onFailure = ::failed, requestCurrent = ::isCurrent,
-        ) { json ->
-            val page = runCatching { request.decode(json) }.getOrNull()
-            when (page?.let(listing::addPage)) {
+        load(request.url, lane = RequestLane.DIRECTORY_PICKER, onFailure = ::failed, requestCurrent = ::current) { json ->
+            when (runCatching { listing.addPage(request.decode(json)) }.getOrNull()) {
                 null -> failed()
                 BaiduDirectoryListing.NextPage.CONTINUE -> loadPage(drive, number + 1)
-                BaiduDirectoryListing.NextPage.COMPLETE -> showBaiduDirectorySheet(listing.directories, ::sameAccount)
-                BaiduDirectoryListing.NextPage.INCOMPLETE ->
-                    showBaiduDirectorySheet(listing.directories, ::sameAccount, incomplete = true)
+                BaiduDirectoryListing.NextPage.COMPLETE -> complete(false)
+                BaiduDirectoryListing.NextPage.INCOMPLETE -> complete(true)
             }
         }
     }
     ensureBdstoken(
         onReady = { token -> loadPage(BaiduPersonalDrive(token), 1) },
-        onFailure = { if (isCurrent()) toast("无法获取网盘会话，请重新登录") },
-        lane = RequestLane.DIRECTORY_PICKER,
-        requestCurrent = ::isCurrent,
+        onFailure = ::failed, lane = RequestLane.DIRECTORY_PICKER, requestCurrent = ::current,
     )
 }
 
-/** 与 [manageQuarkSources] 同形态：根目录一层多选，已配置的一级目录预勾选。 */
-private fun MainActivity.showBaiduDirectorySheet(
-    dirs: Collection<PanEntry>,
-    sameAccount: () -> Boolean,
-    incomplete: Boolean = false,
-) {
-    val configured = shareSources().filter {
-        it.provider == SourceProvider.BAIDU && sourceKindOf(it.id) == SourceKind.DIRECTORY
-    }
-    val choices = baiduDirectoryChoices(dirs, configured, incomplete)
-    val incompleteMessage = "根目录只读取了部分内容，请稍后重试"
-    if (choices.isEmpty()) {
-        toast(if (incomplete) incompleteMessage else "我的网盘根目录没有子文件夹")
-        return
-    }
-    val instructions = "勾选要关注的目录（最多 $MAX_BAIDU_DIR_SOURCES 个，仅根目录一层）"
-    showChoiceSheet(
-        title = "百度网盘目录",
-        subtitle = if (incomplete) "$instructions\n$incompleteMessage" else instructions,
-        choices = choices,
-        multi = true,
-        confirmLabel = "保存",
-        maxSelections = MAX_BAIDU_DIR_SOURCES,
-        onConfirm = { selected ->
-            if (sameAccount()) {
-                val paths = selected.mapNotNull { it.tag as? String }
-                saveBaiduDirectorySources(directorySelectionOf(paths))
-            }
-        },
-    )
+private fun MainActivity.savePickedSources(sources: List<ShareSource>, picked: List<ShareSource>, setHome: Boolean) {
+    val next = gid.takeIf { current -> sources.any { it.id == current } }
+        ?: picked.firstOrNull()?.id ?: sources.firstOrNull()?.id.orEmpty()
+    saveShareSources(sources, next)
+    if (setHome && homeMonitorId.isEmpty()) selectFirstHomeSource(picked)
+    activateGroup(next)
 }
-
-private fun MainActivity.saveBaiduDirectorySources(selected: Map<String, String>) {
-    val merged = mergeDirectorySources(shareSources(), selected)
-    val next = gid.takeIf { current -> merged.any { it.id == current } }
-        ?: merged.firstOrNull { sourceKindOf(it.id) != SourceKind.DIRECTORY }?.id
-        ?: merged.firstOrNull()?.id.orEmpty()
-    saveShareSources(merged, next)
-    if (next != gid) activateGroup(next) else refresh()
-    toast("已保存 ${selected.size} 个网盘目录")
-}
-
-
-/** 从夸克网盘根目录勾选最多 5 个目录，存为 provider = QUARK 的来源。 */
-internal fun MainActivity.manageQuarkSources() {
-    val session = QuarkPersonalDrive.openSession()
-    if (session == null) {
-        toast("请先登录夸克网盘")
-        return
-    }
-    toast("正在读取夸克网盘目录…")
-    AppIo.execute {
-        val result = runCatching {
-            session.execute(session.list(QuarkPersonalDrive.ROOT, 1, 200))
-        }
-        runOnUiThread {
-            result.onFailure { error ->
-                toast("读取夸克目录失败：${error.message ?: "未知错误"}")
-            }.onSuccess { page ->
-                val dirs = page.items.filter { it.directory }
-                if (dirs.isEmpty()) {
-                    toast("夸克网盘根目录没有子文件夹")
-                    return@onSuccess
-                }
-                val checkedIds = shareSources()
-                    .filter { it.provider == SourceProvider.QUARK }
-                    .map { rawSourceId(it.id) }
-                    .toSet()
-                showChoiceSheet(
-                    title = "夸克监控目录",
-                    subtitle = "勾选要监控的目录（最多 5 个，仅根目录一层）",
-                    choices = dirs.map {
-                        SheetChoice(
-                            it.name,
-                            meta = "夸克 · 目录",
-                            checked = it.id in checkedIds,
-                            tag = it,
-                        )
-                    },
-                    multi = true,
-                    confirmLabel = "保存",
-                    onConfirm = { selected ->
-                        val picked = selected.mapNotNull { it.tag as? QuarkFile }.take(5)
-                        val others = shareSources().filter { it.provider != SourceProvider.QUARK }
-                        val quark = picked.map {
-                            ShareSource(qualifySourceId(SourceProvider.QUARK, it.id), it.name,
-                                provider = SourceProvider.QUARK, kind = SourceKind.DIRECTORY)
-                        }
-                        val merged = others + quark
-                        val next = gid.takeIf { current -> merged.any { it.id == current } }
-                            ?: quark.firstOrNull()?.id
-                            ?: others.firstOrNull()?.id.orEmpty()
-                        saveShareSources(merged, next)
-                        activateGroup(next)
-                        toast("已保存 ${quark.size} 个夸克监控目录")
-                    },
-                )
-            }
-        }
-    }
-}
-
 
 internal fun MainActivity.discoverSources(contacts: Boolean) {
-    if (!ready || !hasVerifiedAccount()) return
-    val label = if (contacts) "联系人" else "群组"
-    val account = verifiedAccount
-    val candidates = linkedMapOf<String, ShareSource>()
-    val seenPages = mutableSetOf<List<String>>()
-    val idField = if (contacts) "uk" else "gid"
-    val pageSize = 20
+    discoverBaiduSources(listOf(contacts)) { account, result ->
+        showSourcePicker(account, contacts, result.single())
+    }
+}
 
+private fun MainActivity.discoverAddressBook() {
+    discoverBaiduSources(listOf(false, true)) { account, result ->
+        val existing = shareSources()
+        val candidates = result.flatMapIndexed { index, sources -> sourcePickerCandidates(sources, existing, index == 1) }
+        if (candidates.isEmpty()) {
+            toast("百度通讯录暂无群组或联系人")
+        } else showAddressSourcePicker(account, candidates, "选择群组与联系人", addressBook = true)
+    }
+}
+
+private fun MainActivity.discoverBaiduSources(
+    kinds: List<Boolean>,
+    onComplete: (String, List<List<ShareSource>>) -> Unit,
+) {
+    if (!hasActiveSession(SourceProvider.BAIDU)) return
+    val account = verifiedAccount
+    val probe = accountProbeId
+    val origin = screen
+    val home = isHomeRoot()
+    val addressBook = addressBookOpen
+    val activeRequest = requestId
+    val result = mutableListOf<List<ShareSource>>()
+    fun current() = hasVerifiedAccount() && verifiedAccount == account && probe == accountProbeId &&
+        screen == origin && isHomeRoot() == home && addressBookOpen == addressBook && requestId == activeRequest
     fun failed() {
-        if (!hasVerifiedAccount() || verifiedAccount != account) return
+        if (!current()) return
         AlertDialog.Builder(this)
-            .setTitle("无法读取网盘${label}")
-            .setMessage(status.text)
-            .setPositiveButton("重试") { _, _ -> discoverSources(contacts) }
+            .setTitle("无法读取百度通讯录")
+            .setMessage("检查网络或网盘登录状态后再试。")
+            .setPositiveButton("重试") { _, _ -> discoverBaiduSources(kinds, onComplete) }
             .setNeutralButton("打开网页通讯录") { _, _ -> openContacts() }
             .setNegativeButton("取消", null)
             .show()
     }
-
-    fun nextPage(token: String, start: Int) {
-        val url = if (contacts) PanApi.contacts(token, start, pageSize) else PanApi.groups(token, start, pageSize)
-        load(url, statusHint = "正在读取网盘${label}…", onFailure = ::failed) { json ->
-            val records = json.getJSONArray("records")
-            val items = List(records.length(), records::getJSONObject)
-            val freshPage = seenPages.add(items.map { it.optString(idField) })
-            for (item in items) {
-                val id = item.optString(idField)
-                if (!id.matches(Regex("[0-9]{1,24}"))) continue
-                if (contacts && item.optInt("black_flag") != 0) continue
-                val sourceId = if (contacts) CONTACT_SOURCE_PREFIX + id else id
-                val name = if (contacts) sequenceOf("remark", "display_name", "nick_name", "uname")
-                    .filterNot(item::isNull).map { item.optString(it, "") }.firstOrNull { it.isNotBlank() } else item.optString("name")
-                candidates[sourceId] = ShareSource(sourceId, name?.takeIf { it.isNotBlank() } ?: "$label $id",
-                    kind = if (contacts) SourceKind.CONTACT else SourceKind.GROUP)
-            }
-            val nextStart = start + records.length()
-            val hasMore = if (!json.isNull("has_more")) PanApi.hasMore(json)
-                else json.optInt("count", nextStart) > nextStart || records.length() == pageSize
-            if (hasMore && items.isNotEmpty() && freshPage) {
-                nextPage(token, nextStart)
-            } else {
-                showSourcePicker(account, contacts, candidates.values.toList())
-                if (hasMore) toast("网盘仅返回了部分${label}，请稍后重试")
+    fun fetch(url: String, hint: String, accept: (JSONObject) -> Unit) {
+        status.text = hint
+        load(url, lane = RequestLane.DIRECTORY_PICKER, onFailure = ::failed,
+            requestCurrent = ::current, onResult = accept)
+    }
+    fun readKind(token: String, index: Int) {
+        val contacts = kinds[index]
+        val label = if (contacts) "联系人" else "群组"
+        val candidates = linkedMapOf<String, ShareSource>()
+        val seenPages = mutableSetOf<List<String>>()
+        val idField = if (contacts) "uk" else "gid"
+        val pageSize = 20
+        fun readPage(start: Int) {
+            val url = if (contacts) PanApi.contacts(token, start, pageSize) else PanApi.groups(token, start, pageSize)
+            fetch(url, "正在读取网盘${label}…") { json ->
+                val records = json.getJSONArray("records")
+                val items = List(records.length(), records::getJSONObject)
+                val freshPage = seenPages.add(items.map { it.optString(idField) })
+                for (item in items) {
+                    val id = item.optString(idField)
+                    if (!id.matches(Regex("[0-9]{1,24}")) || (contacts && item.optInt("black_flag") != 0)) continue
+                    val sourceId = if (contacts) CONTACT_SOURCE_PREFIX + id else id
+                    val name = if (contacts) sequenceOf("remark", "display_name", "nick_name", "uname")
+                        .filterNot(item::isNull).map { item.optString(it, "") }.firstOrNull { it.isNotBlank() }
+                    else item.optString("name")
+                    candidates[sourceId] = ShareSource(sourceId, name?.takeIf { it.isNotBlank() } ?: "$label $id",
+                        kind = if (contacts) SourceKind.CONTACT else SourceKind.GROUP)
+                }
+                val next = start + records.length()
+                val more = if (json.isNull("has_more")) json.optInt("count", next) > next || records.length() == pageSize
+                else PanApi.hasMore(json)
+                if (more && items.isNotEmpty() && freshPage) readPage(next)
+                else if (more) failed()
+                else {
+                    result += candidates.values.toList()
+                    if (index == kinds.lastIndex) onComplete(account, result) else readKind(token, index + 1)
+                }
             }
         }
+        readPage(0)
     }
-
-    load(PanApi.groupListSession(), statusHint = "正在读取网盘${label}…", onFailure = ::failed) { json ->
+    fetch(PanApi.groupListSession(), "正在读取百度通讯录…") { json ->
         val session = json.getJSONObject("result")
-        if (session.optString("uk") != account) {
-            verifyAndRefresh()
-        } else {
+        if (session.optString("uk") != account) verifyAndRefresh()
+        else {
             val token = session.optString("bdstoken")
-            check(!session.isNull("bdstoken") && token.isNotBlank()) {
-                "网盘未返回通讯录所需的会话参数，请重新登录。"
-            }
-            nextPage(token, 0)
+            check(!session.isNull("bdstoken") && token.isNotBlank()) { "无法获取通讯录会话，请重新登录" }
+            readKind(token, 0)
         }
     }
 }
-
 
 internal fun MainActivity.showSourcePicker(account: String, contacts: Boolean, discovered: List<ShareSource>) {
     status.text = ""
@@ -404,27 +583,42 @@ internal fun MainActivity.showSourcePicker(account: String, contacts: Boolean, d
             .show()
         return
     }
+    val title = if (isHomeRoot() && !contacts) "选百度群组" else "选择${label}"
+    showAddressSourcePicker(account, candidates, title, addressBook = !isHomeRoot())
+}
+
+private fun MainActivity.showAddressSourcePicker(
+    account: String,
+    candidates: List<ShareSource>,
+    title: String,
+    addressBook: Boolean,
+) {
+    val existing = shareSources().associateBy { it.id }
+    val candidateIds = candidates.map { it.id }.toSet()
+    val origin = screen
+    val home = isHomeRoot()
+    val address = addressBookOpen
+    status.text = ""
     showChoiceSheet(
-        title = "管理${label}文件库",
-        subtitle = "可多选，取消勾选可从 App 移除",
+        title = title,
+        subtitle = if (addressBook) "勾选后在拾课显示，取消勾选并保存后从拾课隐藏"
+            else "保存后，选中的群组也会在拾课通讯录显示",
         choices = candidates.map { source ->
-            SheetChoice(source.name, checked = source.id in existing, tag = source)
+            SheetChoice(source.name, checked = source.id in existing, tag = source,
+                group = if (sourceKindOf(source.id) == SourceKind.CONTACT) "联系人" else "群组")
         },
         multi = true,
         confirmLabel = "保存",
-        onConfirm = { selected ->
-            if (hasVerifiedAccount() && verifiedAccount == account) {
-                val candidateIds = candidates.map { it.id }.toSet()
-                val selectedSources = selected.mapNotNull { it.tag as? ShareSource }
-                    .map { it.copy(sessionUrl = existing[it.id]?.sessionUrl.orEmpty()) }
-                val retained = shareSources().filterNot { it.id in candidateIds }
-                val sources = retained + selectedSources
-                val nextGroup = gid.takeIf { current -> sources.any { it.id == current } }
-                    ?: selectedSources.firstOrNull()?.id
-                    ?: retained.firstOrNull()?.id.orEmpty()
-                saveShareSources(sources, nextGroup)
-                activateGroup(nextGroup)
-            }
+        showVisibility = addressBook,
+        onConfirm = confirm@{ selected ->
+            if (!hasVerifiedAccount() || verifiedAccount != account || screen != origin ||
+                isHomeRoot() != home || addressBookOpen != address) return@confirm
+            val current = shareSources()
+            val old = current.associateBy { it.id }
+            val picked = selected.mapNotNull { it.tag as? ShareSource }
+                .map { it.copy(sessionUrl = old[it.id]?.sessionUrl.orEmpty()) }
+            savePickedSources(current.filterNot { it.id in candidateIds } + picked, picked, home)
+            toast("已保存来源")
         },
     )
 }
@@ -499,28 +693,20 @@ internal fun MainActivity.activateGroup(group: String, returnFromWeb: Boolean = 
     clearSelectionIfActive()
     val changed = group != gid
     setActiveGroup(group)
-    if (!returnFromWeb && screen == Screen.GROUPS && sourceKindOf(group) == SourceKind.CONTACT) {
-        tabFolders.remove(Screen.HOME)
-        tabScroll.remove(Screen.HOME)
-        showScreen(Screen.HOME)
-        tabFolders.remove(Screen.GROUPS)
-        tabScroll.remove(Screen.GROUPS)
-        return
-    }
     if (returnFromWeb) {
         tabFolders.remove(Screen.GROUPS)
         tabScroll.remove(Screen.GROUPS)
+        folderPositionsByScreen.remove(Screen.GROUPS)
         screen = Screen.GROUPS
+        addressBookOpen = false
         recent = false
         folders.clear()
-        folderPositions.clear()
         courseEntries.clear()
         courseParentKey = ""
         showApp()
     } else {
-        if (changed && (screen == Screen.HOME || screen == Screen.GROUPS)) {
+        if (changed && screen == Screen.GROUPS) {
             folders.clear()
-            folderPositions.clear()
             courseEntries.clear()
             courseParentKey = ""
             mediaFilter = MediaFilter.ALL
@@ -534,10 +720,9 @@ internal fun MainActivity.activateGroup(group: String, returnFromWeb: Boolean = 
 
 internal fun MainActivity.setActiveGroup(group: String) {
     if (group != gid) {
-        tabFolders.remove(Screen.HOME)
         tabFolders.remove(Screen.GROUPS)
-        tabScroll.remove(Screen.HOME)
         tabScroll.remove(Screen.GROUPS)
+        folderPositionsByScreen.remove(Screen.GROUPS)
     }
     gid = group
     homeCheckToken++

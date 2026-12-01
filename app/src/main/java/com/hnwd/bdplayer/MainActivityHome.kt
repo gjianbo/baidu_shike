@@ -1,142 +1,45 @@
 package com.hnwd.bdplayer
 
 import android.app.Dialog
+import android.content.Context
 import android.graphics.BitmapFactory
-import android.graphics.Color
 import android.graphics.Typeface
-import androidx.core.graphics.drawable.toDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.Window
 import android.view.WindowManager
 import android.widget.BaseAdapter
-import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.PopupMenu
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
-import java.net.URL
+import androidx.core.content.edit
 import androidx.core.graphics.createBitmap
+import androidx.core.graphics.drawable.toDrawable
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import java.net.URL
 
 /**
- * 首页：收藏、最近播放、历史与账号头像。
- *
- * 从 MainActivity.kt 按域原样搬出的扩展函数：函数体与语义未改，
- * 仅把 private 提升为 internal，并用 this@? 保真原 this@MainActivity 引用。
+ * 首页的续播和监控目录更新，以及收藏页、播放历史和账号头像。
  */
 
-internal fun MainActivity.renderHomeFavorites(allowUnverified: Boolean = false) {
-    if (screen != Screen.HOME || folders.isNotEmpty()) return
-    if (!allowUnverified && !hasVerifiedAccount()) return
-    val items = favorites.all()
-    val header = row().apply {
-        gravity = Gravity.CENTER_VERTICAL
-        addView(TextView(this@renderHomeFavorites).apply {
-            text = if (items.isEmpty()) "收藏" else "收藏 ${items.size}"
-            textSize = 16f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(color(R.color.ink))
-        }, LinearLayout.LayoutParams(0, -2, 1f))
-        if (items.isNotEmpty()) {
-            addView(TextView(this@renderHomeFavorites).apply {
-                text = "查看全部"
-                textSize = 12f
-                gravity = Gravity.CENTER_VERTICAL
-                minHeight = dp(44)
-                setPadding(dp(8), 0, 0, 0)
-                setTextColor(color(R.color.accentInk))
-                setBackgroundResource(android.R.drawable.list_selector_background)
-                isFocusable = true
-                setOnClickListener { openFavorites() }
-            })
-        }
-    }
-    historyPanel.addView(header)
-    if (items.isEmpty()) {
-        historyPanel.addView(TextView(this@renderHomeFavorites).apply {
-            text = "还没有收藏，在目录右侧点星标"
-            textSize = 11.5f
-            setTextColor(color(R.color.ink3))
-            setPadding(0, dp(4), 0, dp(8))
-        })
-        return
-    }
-    val strip = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        setPadding(0, dp(4), 0, dp(2))
-    }
-    val scroll = HorizontalScrollView(this).apply {
-        isHorizontalScrollBarEnabled = false
-        clipToPadding = false
-        addView(strip)
-    }
-    items.take(3).forEach { entry ->
-        strip.addView(favoriteCard(entry))
-    }
-    historyPanel.addView(scroll)
-}
-
-
-internal fun MainActivity.favoriteCard(entry: PanEntry): View {
-    val card = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        setBackgroundResource(R.drawable.bg_card)
-        setPadding(dp(9), dp(8), dp(9), dp(8))
-        layoutParams = LinearLayout.LayoutParams(dp(280), -2).apply { marginEnd = dp(8) }
-        isClickable = true
-        setOnClickListener { openFavoriteEntry(entry) }
-    }
-    val icon = ImageView(this).apply {
-        layoutParams = LinearLayout.LayoutParams(dp(32), dp(32))
-        setPadding(dp(7), dp(7), dp(7), dp(7))
-        paintMediaIcon(this, PanApi.kindOf(entry), entry.directory)
-    }
-    val copy = column().apply {
-        setPadding(dp(9), 0, 0, 0)
-        addView(TextView(this@favoriteCard).apply {
-            text = entry.name
-            textSize = 13f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(color(R.color.ink))
-        })
-        addView(TextView(this@favoriteCard).apply {
-            text = if (entry.directory) "目录 · ${entrySourceName(entry)}"
-            else "${mediaKindLabel(PanApi.kindOf(entry), false, formatOf(entry))} · ${entrySourceName(entry)}"
-            textSize = 10.5f
-            isSingleLine = true
-            setTextColor(color(R.color.ink3))
-            setPadding(0, dp(2), 0, 0)
-        })
-    }
-    card.addView(icon)
-    card.addView(copy)
-    return card
-}
-
+/** 首页「最近播放」最多展示的条数，避免记录一多就把「当前目录」挤出首屏。 */
+private const val HOME_RECENT_LIMIT = 3
 
 internal fun MainActivity.entrySourceName(entry: PanEntry): String =
     if (entry.isDisk) "我的网盘" else shareSources().firstOrNull { it.id == entry.gid }?.name ?: "共享文件库"
-
-
-internal fun MainActivity.openFavoriteEntry(entry: PanEntry) {
-    if (entry.directory) {
-        openSourceDirectory(entry)
-    } else {
-        openEntry(entry, listOf(entry))
-    }
-}
 
 
 internal fun MainActivity.openSourceDirectory(entry: PanEntry) {
     clearSelectionIfActive()
     val target = when {
         entry.isDisk -> Screen.DISK
-        entry.isContact -> Screen.HOME
         else -> Screen.GROUPS
     }
+    if (entry.isDisk && diskProvider != entry.provider) setDiskProvider(entry.provider)
     if (!entry.isDisk) {
         if (shareSources().none { it.id == entry.gid }) {
             toast("共享来源已移除，请重新关联")
@@ -144,6 +47,10 @@ internal fun MainActivity.openSourceDirectory(entry: PanEntry) {
         }
         if (entry.gid != gid) setActiveGroup(entry.gid)
     }
+    homeSourceLibraryOpen = false
+    favoriteFolderOpen = screen == Screen.FAVORITES
+    if (favoriteFolderOpen) favoritesScrollY = contentScroll.scrollY
+    addressBookOpen = false
     tabFolders[target] = listOf(entry)
     tabScroll[target] = 0
     screen = target
@@ -162,31 +69,150 @@ internal const val HOME_REFRESH_FAILED = "刷新失败，请重试"
 
 internal fun MainActivity.isHomeRoot() = screen == Screen.HOME && folders.isEmpty()
 
+private fun MainActivity.homeMonitors(): List<ShareSource> =
+    shareSources().filter { inferSourceKind(it.id, it.provider) != SourceKind.CONTACT }
+
+
+internal fun MainActivity.syncHomeMonitor() {
+    val prefs = getSharedPreferences("account_scope", Context.MODE_PRIVATE)
+    val key = AccountScope.key("home_monitor_id")
+    val saved = prefs.getString(key, "").orEmpty()
+    val monitors = homeMonitors()
+    val selected = pickHomeMonitor(monitors, saved, gid) { hasActiveSession(it) }
+    val next = selected?.id.orEmpty()
+    updateHomeMonitorState(next)
+    // Startup can restore the prior account before its session has been checked.
+    if (next != saved && (selected == null || hasActiveSession(selected.provider))) {
+        prefs.edit { putString(key, next) }
+    }
+}
+
+
+internal fun MainActivity.chooseHomeMonitor() {
+    val monitors = homeMonitors()
+    if (monitors.isEmpty()) {
+        chooseHomeDirectories()
+        return
+    }
+    val account = AccountScope.current
+    showChoiceSheet(
+        title = "切换首页目录",
+        choices = monitors.map {
+            SheetChoice(it.name, meta = sourceMetaOf(it), checked = it.id == homeMonitorId, tag = it.id)
+        },
+        onSelect = { choice ->
+            val id = choice.tag as? String
+            if (account == AccountScope.current && id != null && id != homeMonitorId && isHomeRoot()) {
+                getSharedPreferences("account_scope", Context.MODE_PRIVATE).edit {
+                    putString(AccountScope.key("home_monitor_id"), id)
+                }
+                refresh(force = true)
+            }
+        },
+        footerActions = listOf("管理收藏目录" to { openFavoriteDirectories() }),
+    )
+}
+
+
+internal fun MainActivity.selectFirstHomeSource(sources: List<ShareSource>) {
+    val first = sources.firstOrNull { sourceKindOf(it.id) != SourceKind.CONTACT } ?: return
+    getSharedPreferences("account_scope", Context.MODE_PRIVATE).edit {
+        putString(AccountScope.key("home_monitor_id"), first.id)
+    }
+}
+
+
+internal fun MainActivity.refreshHomeMonitor(force: Boolean, cachedFirst: Boolean) {
+    updateNowPlaying()
+    updateNav()
+    title.text = "首页"
+    renderHomeSections(allowUnverified = checkingAccount || !ready)
+    renderCourseSwitch()
+    if (homeMonitorId.isEmpty()) {
+        lastRenderedEntries = emptyList()
+        status.text = ""
+        val empty = column().apply {
+            setBackgroundResource(R.drawable.bg_rec_card)
+            setPadding(dp(14), dp(16), dp(14), dp(16))
+        }
+        empty.addView(label("还没有首页目录", 15f).apply { setTypeface(typeface, Typeface.BOLD) })
+        empty.addView(label("选择要在首页查看的内容。", 12f))
+        val actions = row()
+        actions.addView(headAction("选网盘目录") { chooseHomeDirectories() },
+            LinearLayout.LayoutParams(0, dp(45), 1f))
+        actions.addView(headAction("选百度群组") {
+            if (hasActiveSession(SourceProvider.BAIDU)) discoverSources(contacts = false)
+            else showLoginDialog()
+        }, LinearLayout.LayoutParams(0, dp(45), 1f).apply { marginStart = dp(8) })
+        empty.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        content.addView(empty)
+        return
+    }
+    val key = sourceRootCacheKey(homeMonitorId)
+    val snapshotKey = "recent:$homeMonitorId"
+    val page = courseCache.readPage(key, 1)
+    val group = isBaiduAddressSource(homeMonitorId)
+    val provider = currentPageProvider()
+    val connected = hasActiveSession(provider)
+    cacheNote = if (page == null) "" else "上次同步 ${courseCache.syncLabel(key)}"
+    val cached = courseCache.readAll(key)
+    val directoryCache = when {
+        group -> cached
+        page == null -> courseCache.readPage(snapshotKey, 1)?.entries.orEmpty()
+        else -> cached.sortedByDescending { it.modifiedAt }
+    }
+    renderHomeMonitorEntries(directoryCache)
+    if (group && connected) renderHomeGroupMore(homeMonitorId, key)
+    renderHomeUpdateButton()
+    status.text = when {
+        !connected && provider == SourceProvider.BAIDU && (checkingAccount || !ready) ->
+            listOf(cacheNote, "正在确认网盘账号…").filter(String::isNotEmpty).joinToString(" · ")
+        !connected -> if (provider == SourceProvider.QUARK) "请先登录夸克网盘" else "请先登录百度网盘"
+        cachedFirst && page != null -> if (cached.isEmpty()) "目录暂无内容" else cacheNote
+        !force && !homeCheckInFlight && page != null &&
+            System.currentTimeMillis() - lastHomeCheckAt < HOME_RECHECK_COOLDOWN_MS ->
+            if (cached.isEmpty()) "目录暂无内容" else cacheNote
+        else -> "正在检查目录更新…"
+    }
+    if (!connected) {
+        if (provider == SourceProvider.QUARK || (ready && !checkingAccount)) {
+            content.addView(headAction("前往账号设置") { showScreen(Screen.SETTINGS) })
+        }
+        return
+    }
+    // 命中缓存不再走 startHomeCheck 时，单独补一次群组「最近更新」检测（自带节流）。
+    if (cachedFirst && page != null) {
+        if (!homeCheckInFlight) checkGroupUpdates(homeMonitorId)
+        return
+    }
+    if (!force && (homeCheckInFlight || (page != null &&
+            System.currentTimeMillis() - lastHomeCheckAt < HOME_RECHECK_COOLDOWN_MS))) {
+        if (!homeCheckInFlight) checkGroupUpdates(homeMonitorId)
+        return
+    }
+    startHomeCheck()
+}
+
+
+private fun MainActivity.renderHomeMonitorEntries(entries: List<PanEntry>) {
+    homeDisplayedEntries = entries
+    lastRenderedEntries = entries
+    content.removeAllViews()
+    if (entries.isNotEmpty()) {
+        val rows = column().apply { setBackgroundResource(R.drawable.bg_rec_card) }
+        extendPlaybackQueue(entries)
+        addCourseRows(rows, entries, playbackEntries = entries)
+        content.addView(rows)
+    }
+}
+
+
 internal fun MainActivity.requestBrowseRefresh() {
     if (isHomeRoot()) {
         val feedback = homeRefreshFeedback ?: return
-        if (feedback.refreshing) return
-        if (gid.isEmpty()) {
-            feedback.showResult("请先选择文件库")
-            return
-        }
+        if (feedback.refreshing || homeMonitorId.isEmpty()) return
         if (hasActiveSession()) {
-            val onRefresh = feedback.begin()
-            val rootKey = sourceRootCacheKey(gid)
-            when (sourceKindOf(gid)) {
-                SourceKind.CONTACT -> loadHomeDirectory(rootKey, force = true, onRefresh = onRefresh)
-                SourceKind.GROUP, SourceKind.DIRECTORY -> {
-                    val recentKey = "recent:$gid"
-                    startHomeCheck(
-                        force = true,
-                        cacheKey = recentKey,
-                        homeRootKey = rootKey,
-                        cached = emptyList(),
-                        recentIsEmpty = false,
-                        onRefresh = onRefresh,
-                    )
-                }
-            }
+            startHomeCheck(onRefresh = feedback.begin())
             return
         }
         if (currentPageProvider() == SourceProvider.QUARK) {
@@ -201,103 +227,163 @@ internal fun MainActivity.requestBrowseRefresh() {
     }
 }
 
-internal fun MainActivity.homeRefreshMessage(
-    key: String,
-    fresh: List<PanEntry>,
-): String {
-    if (courseCache.readPage(key, 1) == null) return "同步完成"
-    return homeRefreshMessage(newHomeEntries(fresh, courseCache.readAll(key)))
-}
 
-private fun newHomeEntries(fresh: List<PanEntry>, previous: List<PanEntry>): List<PanEntry> {
-    val previousIds = previous.mapTo(HashSet(), ::entryKey)
-    return fresh.distinctBy(::entryKey).filter { entryKey(it) !in previousIds }
-}
-
-private fun MainActivity.homeRefreshMessage(added: List<PanEntry>?): String {
+private fun homeRefreshMessage(added: List<PanEntry>?): String {
     if (added == null) return "同步完成"
-    if (added.isEmpty()) return "暂无新内容"
-    val hidden = added.count { !matchesHomeFilter(it) }
-    return when (hidden) {
-        0 -> "新增 ${added.size} 条"
-        added.size -> "新增 ${added.size} 条，已被当前筛选隐藏"
-        else -> "新增 ${added.size} 条，其中 $hidden 条被当前筛选隐藏"
-    }
+    if (added.isEmpty()) return "没有新内容"
+    return "发现 ${added.size} 条新内容"
 }
 
-internal fun MainActivity.startHomeCheck(
-    force: Boolean,
-    cacheKey: String,
-    homeRootKey: String,
-    cached: List<PanEntry>,
-    recentIsEmpty: Boolean,
-    onRefresh: ((String?) -> Unit)? = null,
-) {
+
+private fun MainActivity.startHomeCheck(onRefresh: ((String?) -> Unit)? = null) {
+    val sourceId = homeMonitorId
+    val cacheKey = "recent:$sourceId"
     val checkToken = ++homeCheckToken
     homeCheckInFlight = true
-    if (providerOfSourceId(gid) == SourceProvider.QUARK) {
-        startQuarkHomeCheck(force, cacheKey, homeRootKey, cached, recentIsEmpty, checkToken, onRefresh)
-        return
-    }
-    if (sourceKindOf(gid) == SourceKind.DIRECTORY) {
-        startBaiduDirectoryHomeCheck(force, cacheKey, homeRootKey, cached, recentIsEmpty, checkToken, onRefresh)
-        return
-    }
-    load(
-        PanApi.recent(gid),
-        statusHint = "正在检查最近更新…",
-        onCancelled = {
-            if (checkToken == homeCheckToken) homeCheckInFlight = false
-            onRefresh?.invoke(null)
-        },
-        onFailure = {
-            if (checkToken == homeCheckToken) homeCheckInFlight = false
-            if (onRefresh != null) {
-                cacheFailure(cacheKey)
-                onRefresh(HOME_REFRESH_FAILED)
-            } else if (recentIsEmpty) {
-                loadHomeDirectory(homeRootKey, force = false)
-            } else if (cached.isEmpty()) {
-                status.text = "无法加载群内更新，请稍后重试"
-                content.addView(headAction("打开文件库") { showScreen(Screen.GROUPS) })
-            } else cacheFailure(cacheKey)
-        },
-    ) { json ->
-        applyHomeRecentEntries(PanApi.parseRecent(json), cacheKey, homeRootKey, force, checkToken, onRefresh)
+    when {
+        providerOfSourceId(sourceId) == SourceProvider.QUARK ||
+            inferSourceKind(sourceId, providerOfSourceId(sourceId)) == SourceKind.DIRECTORY ->
+            startDirectoryHomeCheck(sourceId, cacheKey, checkToken, onRefresh)
+        else -> startGroupHomeCheck(sourceId, cacheKey, checkToken, onRefresh)
     }
 }
 
-
-/**
- * 夸克按名称分页，读完监控目录第一层后再按更新时间排序。
- */
-internal fun MainActivity.startQuarkHomeCheck(
-    force: Boolean,
+/** 群组文件库独立于动态消息，后续页面仍在首页加载。 */
+private fun MainActivity.startGroupHomeCheck(
+    sourceId: String,
     cacheKey: String,
-    homeRootKey: String,
-    cached: List<PanEntry>,
-    recentIsEmpty: Boolean,
     checkToken: Int,
     onRefresh: ((String?) -> Unit)?,
 ) {
-    val sourceId = gid
+    val rootKey = sourceRootCacheKey(sourceId)
+    loadHomeGroupPage(sourceId, rootKey, 1, "", { checkToken == homeCheckToken }, {
+        if (checkToken == homeCheckToken) homeCheckInFlight = false
+        onRefresh?.invoke(null)
+    }, {
+        failHomeMonitorCheck(rootKey, onRefresh)
+    }) {
+        load(
+            PanApi.recent(sourceId),
+            onCancelled = {
+                if (checkToken == homeCheckToken) homeCheckInFlight = false
+                onRefresh?.invoke(null)
+            },
+            onFailure = {
+                homeCheckInFlight = false
+                onRefresh?.invoke("目录已同步，更新读取失败")
+            },
+            requestCurrent = { checkToken == homeCheckToken },
+        ) { json ->
+            val fresh = PanApi.parseRecent(json)
+            val previous = courseCache.readPage(cacheKey, 1)
+            val known = previous?.entries.orEmpty().mapTo(HashSet(), ::entryKey)
+            val added = if (previous == null) emptyList() else fresh.filter { entryKey(it) !in known }
+            courseCache.writeNewFirst(cacheKey, 1, fresh)
+            homeCheckInFlight = false
+            lastHomeCheckAt = System.currentTimeMillis()
+            recordHomeUpdates(sourceId, added)
+            onRefresh?.invoke(homeRefreshMessage(added))
+        }
+    }
+}
+
+private fun MainActivity.loadHomeGroupPage(
+    source: String,
+    key: String,
+    pageNumber: Int,
+    cursor: String,
+    current: () -> Boolean,
+    cancelled: () -> Unit,
+    failed: () -> Unit,
+    loaded: () -> Unit = {},
+) {
+    load(
+        PanApi.roots(source, cursor),
+        post = rootNeedsPost(sourceKindOf(source)),
+        onCancelled = cancelled,
+        onFailure = failed,
+        requestCurrent = { isHomeRoot() && homeMonitorId == source && current() },
+    ) { json ->
+        val next = nextRootCursor(json, source, cursor)
+        val changed = courseCache.writeIfChanged(key, pageNumber, PanApi.parseRoots(json, source), next)
+        if (changed || next.isEmpty()) courseCache.clearAfter(key, pageNumber)
+        val entries = courseCache.readAll(key)
+        val scrollY = contentScroll.scrollY
+        renderHomeMonitorEntries(entries)
+        renderHomeGroupMore(source, key)
+        scrollAfterLayout(scrollY)
+        status.text = if (entries.isEmpty()) "目录暂无内容" else "已同步 ${courseCache.syncLabel(key)}"
+        loaded()
+    }
+}
+
+private fun MainActivity.renderHomeGroupMore(source: String, key: String) {
+    val (pageNumber, page) = courseCache.lastPage(key) ?: return
+    val cursor = page.nextCursor?.takeIf(String::isNotEmpty) ?: return
+    val more = headAction("加载更多") {}
+    more.setOnClickListener {
+        if (homeCheckInFlight) {
+            toast("正在同步目录")
+            return@setOnClickListener
+        }
+        more.isEnabled = false
+        loadHomeGroupPage(source, key, pageNumber + 1, cursor, { true },
+            { more.isEnabled = true },
+            { more.isEnabled = true; status.text = HOME_REFRESH_FAILED })
+    }
+    content.addView(more)
+}
+
+private fun MainActivity.startDirectoryHomeCheck(
+    sourceId: String,
+    cacheKey: String,
+    checkToken: Int,
+    onRefresh: ((String?) -> Unit)?,
+) {
+    if (providerOfSourceId(sourceId) == SourceProvider.QUARK) {
+        startQuarkHomeCheck(sourceId, cacheKey, checkToken, onRefresh)
+    } else {
+        startBaiduDirectoryHomeCheck(sourceId, cacheKey, checkToken, onRefresh)
+    }
+}
+
+
+internal fun MainActivity.failHomeMonitorCheck(cacheKey: String, onRefresh: ((String?) -> Unit)?) {
+    homeCheckInFlight = false
+    status.text = HOME_REFRESH_FAILED
+    cacheFailure(cacheKey)
+    if (isHomeRoot() && homeDisplayedEntries.isEmpty()) {
+        content.removeAllViews()
+        content.addView(headAction("重试") { refresh(force = true) })
+    }
+    onRefresh?.invoke(HOME_REFRESH_FAILED)
+}
+
+
+/** 夸克目录分页读取第一层后，按修改时间生成更新列表。 */
+private fun MainActivity.startQuarkHomeCheck(
+    sourceId: String,
+    cacheKey: String,
+    checkToken: Int,
+    onRefresh: ((String?) -> Unit)?,
+) {
     val request = ++requestId
     AppIo.execute {
         val result = runCatching {
             val session = QuarkPersonalDrive.openSession() ?: throw QuarkLoginRequired()
             val directory = rawSourceId(sourceId)
-            val files = LinkedHashMap<String, QuarkFile>()
+            val pages = mutableListOf<DrivePage<QuarkFile>>()
+            val ids = HashSet<String>()
             var pageNumber = 1
             do {
                 check(request == requestId) { "已取消目录刷新" }
                 val page = session.execute(session.list(directory, pageNumber++, 100))
-                val previousSize = files.size
-                page.items.forEach { files[it.id] = it }
-                check(!page.hasMore || files.size > previousSize) { "夸克未返回下一页文件" }
+                val previousSize = ids.size
+                page.items.forEach { ids.add(it.id) }
+                check(!page.hasMore || ids.size > previousSize) { "夸克未返回下一页文件" }
+                pages.add(page)
             } while (page.hasMore)
-            files.values
-                .sortedByDescending { it.mtime }
-                .map { quarkEntry(it, sourceId) }
+            pages
         }
         runOnUiThread {
             if (checkToken != homeCheckToken || request != requestId || isDestroyed || isFinishing) {
@@ -305,21 +391,17 @@ internal fun MainActivity.startQuarkHomeCheck(
                 onRefresh?.invoke(null)
                 return@runOnUiThread
             }
-            result.onFailure {
-                homeCheckInFlight = false
-                if (onRefresh != null) {
-                    status.text = "无法加载监控目录更新，请稍后重试"
-                    cacheFailure(cacheKey)
-                    onRefresh(HOME_REFRESH_FAILED)
-                } else if (recentIsEmpty) {
-                    loadHomeDirectory(homeRootKey, force = false)
-                } else if (cached.isEmpty()) {
-                    status.text = "无法加载监控目录更新，请稍后重试"
-                    content.addView(headAction("打开文件库") { showScreen(Screen.GROUPS) })
-                } else cacheFailure(cacheKey)
-            }.onSuccess { entries ->
-                applyHomeRecentEntries(entries, cacheKey, homeRootKey, force, checkToken, onRefresh,
-                    directorySnapshot = true)
+            result.onSuccess { pages ->
+                val rootKey = sourceRootCacheKey(sourceId)
+                pages.forEachIndexed { index, page ->
+                    val entries = page.items.map { quarkEntry(it, sourceId) }
+                    courseCache.writeIfChanged(rootKey, index + 1, entries, if (page.hasMore) "more" else "")
+                }
+                courseCache.clearAfter(rootKey, pages.size)
+                val recent = courseCache.readAll(rootKey).sortedByDescending { it.modifiedAt }
+                applyHomeRecentEntries(recent, cacheKey, onRefresh)
+            }.onFailure {
+                failHomeMonitorCheck(cacheKey, onRefresh)
             }
         }
     }
@@ -327,185 +409,330 @@ internal fun MainActivity.startQuarkHomeCheck(
 
 
 internal fun MainActivity.maybeCheckHomeInBackground() {
-    if (!hasActiveSession() || screen != Screen.HOME || folders.isNotEmpty()) return
-    if (!shouldCheckHomeInBackground(sourceKindOf(gid)) || homeCheckInFlight || homeRefreshFeedback?.refreshing == true ||
-        pendingHomeUpdate != null
+    if (!isHomeRoot() || homeMonitorId.isEmpty() || homeCheckInFlight ||
+        homeRefreshFeedback?.refreshing == true ||
+        inferSourceKind(homeMonitorId, currentPageProvider()) == SourceKind.CONTACT
     ) return
+    if (!hasActiveSession()) return
     if (System.currentTimeMillis() - lastHomeCheckAt < HOME_RECHECK_COOLDOWN_MS) return
-    val cacheKey = "recent:$gid"
-    val cached = courseCache.readAll(cacheKey)
-    if (cached.isEmpty()) return
-    val recentPage = courseCache.readPage(cacheKey, 1)
-    val recentIsEmpty = recentPage?.let { it.latestEmpty || it.entries.isEmpty() } == true
-    startHomeCheck(false, cacheKey, "roots:$gid", cached, recentIsEmpty)
+    if (courseCache.readPage(sourceRootCacheKey(homeMonitorId), 1) == null) return
+    startHomeCheck()
 }
 
 
 internal fun MainActivity.applyHomeRecentEntries(
     fresh: List<PanEntry>,
     cacheKey: String,
-    homeRootKey: String,
-    force: Boolean,
-    checkToken: Int,
     onRefresh: ((String?) -> Unit)?,
-    directorySnapshot: Boolean = false,
 ) {
-    if (checkToken == homeCheckToken) {
-        homeCheckInFlight = false
-        lastHomeCheckAt = System.currentTimeMillis()
+    homeCheckInFlight = false
+    lastHomeCheckAt = System.currentTimeMillis()
+    val added = directoryUpdates(fresh, courseCache.readDirectoryVersions(cacheKey))
+    courseCache.writeRecentDirectory(cacheKey, fresh)
+    val scrollY = contentScroll.scrollY
+    if (fresh != homeDisplayedEntries) {
+        renderHomeMonitorEntries(fresh)
+        scrollAfterLayout(scrollY)
     }
-    val previous = homeDisplayedEntries
-    val hadPendingUpdate = pendingHomeUpdate != null
-    val wasShowingDirectory = showingHomeDirectory
-    val previousPage = if (onRefresh != null) courseCache.readPage(cacheKey, 1) else null
-    val previousFileIds = if (onRefresh != null && directorySnapshot) courseCache.readDirectoryFileIds(cacheKey) else null
-    clearHomeUpdatePrompt()
-    val changed = if (directorySnapshot) courseCache.writeRecentDirectory(cacheKey, fresh)
-    else courseCache.writeNewFirst(cacheKey, 1, fresh)
-    if (fresh.isEmpty() && !directorySnapshot) {
-        if (onRefresh == null) homeDisplayedEntries = emptyList()
-        loadHomeDirectory(homeRootKey, force, onRefresh)
-        return
-    }
-    showingHomeDirectory = false
     cacheNote = "已同步 ${courseCache.syncLabel(cacheKey)}"
-    val merged = courseCache.readAll(cacheKey)
-    val displayed = previous.takeIf { it.isNotEmpty() && !wasShowingDirectory }
-    val newEntries = displayed?.let { newHomeEntries(merged, it) }.orEmpty()
-    val visibleNew = newEntries.filter(::matchesHomeFilter)
-    if (onRefresh != null || wasShowingDirectory || merged.isEmpty() || contentScroll.scrollY <= dp(6)) {
-        if (changed || previous.isEmpty() || wasShowingDirectory || hadPendingUpdate ||
-            (onRefresh != null && merged != previous)
-        ) {
-            val scrollY = contentScroll.scrollY
-            content.removeAllViews()
-            renderSourcePicker()
-            display(merged, preserveMediaFilter = onRefresh != null)
-            if (onRefresh != null) scrollAfterLayout(scrollY) else contentScroll.scrollTo(0, 0)
-        }
-        status.text = when {
-            onRefresh != null -> cacheNote
-            previous.isEmpty() -> cacheNote
-            visibleNew.isNotEmpty() -> "$cacheNote · 新增 ${visibleNew.size} 条"
-            newEntries.isNotEmpty() -> "$cacheNote · 有 ${newEntries.size} 条新内容被当前筛选隐藏"
-            !changed -> "$cacheNote · 无更新"
-            else -> cacheNote
-        }
-    } else if (visibleNew.isNotEmpty()) {
-        showHomeUpdatePrompt(visibleNew.size, merged, cacheNote)
-    } else {
-        status.text = if (!changed) "$cacheNote · 无更新" else cacheNote
+    status.text = if (fresh.isEmpty()) "目录暂无内容" else cacheNote
+    recordHomeUpdates(cacheKey.removePrefix("recent:"), added)
+    onRefresh?.invoke(homeRefreshMessage(added))
+}
+
+private fun MainActivity.recordHomeUpdates(sourceId: String, entries: List<PanEntry>) {
+    if (entries.isNotEmpty()) {
+        val key = AccountScope.key(sourceId)
+        val old = homeUpdates[key].orEmpty()
+        val detectedAt = System.currentTimeMillis()
+        homeUpdates[key] = (entries.map { it to detectedAt } + old).distinctBy { entryKey(it.first) }
     }
-    if (onRefresh != null) {
-        val added = if (directorySnapshot) {
-            previousFileIds?.let { knownIds ->
-                val cachedIds = previousPage?.entries.orEmpty().mapTo(HashSet()) { it.fileId }
-                val unappliedIds = newEntries.filter { it.fileId in cachedIds }.mapTo(HashSet()) { it.fileId }
-                fresh.filter { it.fileId !in knownIds || it.fileId in unappliedIds }
-            }
-        } else {
-            (displayed ?: previousPage?.entries)?.let { newHomeEntries(merged, it) }
-        }
-        onRefresh(homeRefreshMessage(added))
-    }
+    renderHomeUpdateButton()
 }
-
-
-internal fun MainActivity.showHomeUpdatePrompt(count: Int, entries: List<PanEntry>, note: String) {
-    pendingHomeUpdate = entries
-    pendingHomeUpdateNote = note
-    status.text = "有 $count 条新内容，点此查看"
-    status.setTextColor(color(R.color.accentInk))
-    status.textSize = 11.5f
-    status.setTypeface(null, Typeface.BOLD)
-    status.isClickable = true
-    status.setOnClickListener { applyHomeUpdateNow() }
-}
-
-
-internal fun MainActivity.applyHomeUpdateNow() {
-    val entries = pendingHomeUpdate ?: return
-    val note = pendingHomeUpdateNote
-    clearHomeUpdatePrompt()
-    content.removeAllViews()
-    renderSourcePicker()
-    display(entries)
-    contentScroll.post { contentScroll.scrollTo(0, 0) }
-    status.text = note
-}
-
 
 internal fun MainActivity.clearHomeUpdatePrompt() {
-    pendingHomeUpdate = null
-    pendingHomeUpdateNote = ""
-    status.setOnClickListener(null)
-    status.isClickable = false
-    status.setTextColor(color(R.color.ink3))
-    status.textSize = 10.5f
-    status.setTypeface(null, Typeface.NORMAL)
+    shell.findViewById<View>(R.id.homeUpdates).visibility = View.GONE
 }
 
+/** 更新入口对应的来源：首页取关注来源，群组文件库根页取当前群组，其余页面无。 */
+private fun MainActivity.updateSourceId(): String = when {
+    isHomeRoot() -> homeMonitorId
+    screen == Screen.GROUPS && !addressBookOpen && folders.isEmpty() && sourceKindOf(gid) == SourceKind.GROUP -> gid
+    else -> ""
+}
 
-internal fun MainActivity.matchesHomeFilter(entry: PanEntry): Boolean =
-    mediaFilter.includes(PanApi.kindOf(entry))
-
-
-internal fun MainActivity.loadHomeDirectory(key: String, force: Boolean, onRefresh: ((String?) -> Unit)? = null) {
-    if (onRefresh != null) {
-        when {
-            providerOfSourceId(gid) == SourceProvider.QUARK -> loadQuarkRoots(key, onRefresh = onRefresh)
-            sourceKindOf(gid) == SourceKind.DIRECTORY -> loadBaiduDirectoryRoots(key, onRefresh = onRefresh)
-            else -> loadRoots(key, onRefresh = onRefresh)
-        }
+internal fun MainActivity.renderHomeUpdateButton() {
+    val source = updateSourceId()
+    val banner = shell.findViewById<View>(R.id.homeUpdates)
+    if (source.isEmpty()) {
+        banner.visibility = View.GONE
         return
     }
-    if (!showingHomeDirectory) renderHomeDirectory(key)
-    else status.text = if (courseCache.readPage(key, 1)?.entries?.isEmpty() == true) "文件库暂无内容" else ""
-    if (!force && courseCache.isFresh(key, CACHE_TTL_MS) && courseCache.readPage(key, 1)?.nextCursor != null) {
-        renderRootMore(key)
-    } else when {
-        providerOfSourceId(gid) == SourceProvider.QUARK -> loadQuarkRoots(key)
-        sourceKindOf(gid) == SourceKind.DIRECTORY -> loadBaiduDirectoryRoots(key)
-        else -> loadRoots(key)
+    val key = AccountScope.key(source)
+    val pending = homeUpdates[key].orEmpty()
+    val group = sourceKindOf(source) == SourceKind.GROUP
+    // 群组只要存在最近更新内容就给出入口，检测到新条目时再带上计数。
+    val known = if (group) courseCache.readPage("recent:$source", 1)?.entries.orEmpty() else emptyList()
+    val shift = shareSources().firstOrNull { it.id == source }
+    val kindLabel = shift?.let { sourceKindShortLabel(it) } ?: if (group) "群组" else ""
+    val state = updateBannerState(pending.size, known.size, group, kindLabel)
+    banner.visibility = if (state.visible) View.VISIBLE else View.GONE
+    banner.findViewById<TextView>(R.id.updateTitle).text = state.title
+    banner.findViewById<TextView>(R.id.updateMeta).text = state.meta
+    banner.setOnClickListener { showHomeUpdates(key, source) }
+}
+
+/**
+ * 群组文件库的「最近更新」检测：根目录加载完成后串行发起，避免与列表请求抢 lane。
+ * 首次拉取没有基线，只写缓存不报更新；之后对比缓存得出新增条目。
+ */
+internal fun MainActivity.checkGroupUpdates(
+    sourceId: String,
+    force: Boolean = false,
+    onDone: ((String?) -> Unit)? = null,
+) {
+    if (sourceId.isEmpty() || sourceKindOf(sourceId) != SourceKind.GROUP) {
+        onDone?.invoke(null)
+        return
+    }
+    val account = AccountScope.current
+    val scopedSource = AccountScope.key(sourceId, account)
+    if (!hasActiveSession(SourceProvider.BAIDU) || updateSourceId() != sourceId ||
+        (updateCheckInFlight?.let { it.first == scopedSource && it.second == requestId } == true)
+    ) {
+        onDone?.invoke(null)
+        return
+    }
+    val now = System.currentTimeMillis()
+    if (!force && now - (updateCheckAt[scopedSource] ?: 0L) < HOME_RECHECK_COOLDOWN_MS) {
+        onDone?.invoke(null)
+        return
+    }
+    val request = scopedSource to (requestId + 1)
+    updateCheckInFlight = request
+    fun finish() {
+        if (updateCheckInFlight === request) updateCheckInFlight = null
+    }
+    val key = "recent:$sourceId"
+    load(
+        PanApi.recent(sourceId),
+        onCancelled = {
+            finish()
+            onDone?.invoke(null)
+        },
+        onFailure = {
+            finish()
+            onDone?.invoke("更新读取失败，请稍后重试")
+        },
+        requestCurrent = {
+            updateCheckInFlight === request && AccountScope.current == account && updateSourceId() == sourceId
+        },
+    ) { json ->
+        finish()
+        val fresh = runCatching { PanApi.parseRecent(json) }.getOrNull()
+        if (fresh == null) {
+            onDone?.invoke("更新读取失败，请稍后重试")
+            return@load
+        }
+        val previous = courseCache.readPage(key, 1)
+        val known = previous?.entries.orEmpty().mapTo(HashSet(), ::entryKey)
+        val added = if (previous == null) emptyList() else fresh.filter { entryKey(it) !in known }
+        courseCache.writeNewFirst(key, 1, fresh)
+        updateCheckAt[scopedSource] = System.currentTimeMillis()
+        recordHomeUpdates(sourceId, added)
+        onDone?.invoke(if (added.isEmpty()) "已是最新" else "发现 ${added.size} 条新内容")
+    }
+}
+
+private fun MainActivity.showHomeUpdates(key: String, source: String) {
+    fun loadEntries(): List<Pair<PanEntry, Long>> = homeUpdates[key].orEmpty().ifEmpty {
+        // 群组只显示入口、没有新条目时，直接展示已知的最近更新列表。
+        courseCache.readPage("recent:$source", 1)?.entries.orEmpty().map {
+            it to if (it.modifiedAt in 1 until 10_000_000_000L) it.modifiedAt * 1_000 else it.modifiedAt
+        }
+    }.sortedByDescending { it.second }
+    var entries = loadEntries()
+    val account = AccountScope.current
+    val shift = shareSources().firstOrNull { it.id == source }
+    val kindLabel = shift?.let { sourceKindShortLabel(it) }
+        ?: if (sourceKindOf(source) == SourceKind.GROUP) "群组" else ""
+    val view = layoutInflater.inflate(R.layout.dialog_recent_updates, null, false)
+    val dialog = Dialog(this)
+    fun contextCurrent() = account == AccountScope.current && updateSourceId() == source
+
+    val subtitle = view.findViewById<TextView>(R.id.recentSubtitle)
+    val list = view.findViewById<ListView>(R.id.recentList)
+    val empty = view.findViewById<TextView>(R.id.recentEmpty)
+    val readAll = view.findViewById<TextView>(R.id.recentReadAll)
+    val filters = view.findViewById<LinearLayout>(R.id.recentFilters)
+    val chips = linkedMapOf<MediaFilter, TextView>()
+    var rows: List<RecentUpdateRow> = emptyList()
+    var playback: List<PanEntry> = emptyList()
+    val todayStart = dayStartOf(System.currentTimeMillis())
+    val yesterdayStart = dayStartOf(todayStart - 1)
+    val dayKey: (Long) -> Long = ::dayStartOf
+    val dayLabel: (Long) -> String = { recentDayLabel(it, todayStart, yesterdayStart) }
+
+    val adapter = object : BaseAdapter() {
+        override fun getCount() = rows.size
+        override fun getItem(position: Int) = rows[position]
+        override fun getItemId(position: Int) = position.toLong()
+        override fun getViewTypeCount() = 2
+        override fun getItemViewType(position: Int) = if (rows[position] is RecentUpdateRow.DayHeader) 0 else 1
+        override fun isEnabled(position: Int) = rows[position] is RecentUpdateRow.EntryRow
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
+            when (val row = rows[position]) {
+                is RecentUpdateRow.DayHeader -> {
+                    val cell = convertView ?: layoutInflater.inflate(R.layout.item_recent_day, parent, false)
+                    (cell as TextView).text = recentDayTitle(row.label, row.count)
+                    cell
+                }
+                is RecentUpdateRow.EntryRow -> {
+                    val cell = convertView ?: layoutInflater.inflate(R.layout.item_recent_update, parent, false)
+                    val entry = row.entry
+                    paintMediaIcon(cell.findViewById(R.id.recentIcon), PanApi.kindOf(entry), entry.directory)
+                    cell.findViewById<TextView>(R.id.recentName).text = entry.name
+                    cell.findViewById<TextView>(R.id.recentMeta).text = recentEntryMeta(
+                        mediaKindLabel(PanApi.kindOf(entry), entry.directory, formatOf(entry)),
+                        recentClock(row.detectedAt),
+                    )
+                    val star = cell.findViewById<ImageView>(R.id.recentStar)
+                    paintFavorite(star, favorites.has(entry))
+                    star.setOnClickListener {
+                        if (contextCurrent() && hasVerifiedAccount()) paintFavorite(star, toggleFavorite(entry))
+                    }
+                    cell.findViewById<View>(R.id.recentDivider).visibility =
+                        if (position == rows.lastIndex) View.GONE else View.VISIBLE
+                    cell
+                }
+            }
+    }
+    list.adapter = adapter
+
+    var activeFilter = MediaFilter.ALL
+
+    fun render(filter: MediaFilter) {
+        activeFilter = filter
+        chips.forEach { (kind, chip) -> setTabActive(chip, kind == filter) }
+        val shown = entries.filter { filter.includes(PanApi.kindOf(it.first)) }
+        playback = shown.map { it.first }
+        rows = recentUpdateRows(shown, dayKey, dayLabel)
+        subtitle.text = recentUpdateSubtitle(shift?.name.orEmpty(), kindLabel, shown.size)
+        empty.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
+        adapter.notifyDataSetChanged()
+        list.setSelection(0)
+    }
+
+    MediaFilter.entries.forEach { filter ->
+        val chip = headAction(filter.label) { render(filter) }
+        chips[filter] = chip
+        filters.addView(chip, LinearLayout.LayoutParams(-2, dp(44)).apply {
+            marginEnd = dp(5)
+            marginStart = if (filter == MediaFilter.ALL) 0 else dp(5)
+        })
+    }
+
+    list.setOnItemClickListener { _, _, position, _ ->
+        val row = rows.getOrNull(position) as? RecentUpdateRow.EntryRow ?: return@setOnItemClickListener
+        if (!contextCurrent()) return@setOnItemClickListener
+        dialog.dismiss()
+        openEntry(row.entry, playback, currentPlaybackListKey())
+    }
+    readAll.setOnClickListener {
+        if (!contextCurrent()) return@setOnClickListener
+        val displayed = entries.toSet()
+        val remaining = homeUpdates[key].orEmpty().filterNot { it in displayed }
+        if (remaining.isEmpty()) homeUpdates.remove(key) else homeUpdates[key] = remaining
+        renderHomeUpdateButton()
+        readAll.text = "已读"
+        readAll.isEnabled = false
+    }
+    view.findViewById<ImageView>(R.id.recentClose).setOnClickListener { dialog.dismiss() }
+    // 下拉刷新：群组直接重新拉一次最近更新；首页关注的是网盘目录时走目录检测。
+    val swipe = view.findViewById<SwipeRefreshLayout>(R.id.recentRefresh)
+    swipe.setColorSchemeColors(color(R.color.accentInk))
+    swipe.setProgressBackgroundColorSchemeColor(color(R.color.surface))
+    // 系统刷新圈固定画在容器顶部、不推开子视图，所以刷新期间给列表补一段等高的上内边距，
+    // 否则圆圈会压住第一行的标题。
+    val listTop = list.paddingTop
+    val refreshBand = dp(46)
+    fun reserveBand(active: Boolean) {
+        val target = if (active) listTop + refreshBand else listTop
+        if (list.paddingTop != target) list.setPadding(list.paddingLeft, target, list.paddingRight, list.paddingBottom)
+    }
+    swipe.setOnRefreshListener {
+        if (!contextCurrent() || !hasActiveSession(providerOfSourceId(source))) {
+            swipe.isRefreshing = false
+            return@setOnRefreshListener
+        }
+        fun finish(message: String?) {
+            swipe.isRefreshing = false
+            reserveBand(false)
+            if (isDestroyed || isFinishing || !contextCurrent()) return
+            // 刷新后重新取一遍：有新条目时 homeUpdates 已带上它们，否则回落到缓存列表。
+            entries = loadEntries()
+            render(activeFilter)
+            if (message != null) toast(message)
+        }
+        when {
+            sourceKindOf(source) == SourceKind.GROUP -> {
+                reserveBand(true)
+                checkGroupUpdates(source, force = true) { finish(it) }
+            }
+            isHomeRoot() && !homeCheckInFlight -> {
+                reserveBand(true)
+                startHomeCheck(onRefresh = { finish(it) })
+            }
+            else -> {
+                swipe.isRefreshing = false
+                toast("当前来源暂不支持刷新")
+            }
+        }
+    }
+    // 已经站在同一个群组文件库的根目录上时，就不再给「打开目录」这个原地跳转。
+    val alreadyThere = screen == Screen.GROUPS && folders.isEmpty() && updateSourceId() == source
+    view.findViewById<View>(R.id.recentFooter).visibility = if (alreadyThere) View.GONE else View.VISIBLE
+    view.findViewById<TextView>(R.id.recentOpenDir).setOnClickListener {
+        if (!contextCurrent()) return@setOnClickListener
+        dialog.dismiss()
+        if (gid != source) setActiveGroup(source)
+        tabFolders.remove(Screen.GROUPS)
+        tabScroll.remove(Screen.GROUPS)
+        addressBookOpen = false
+        showScreen(Screen.GROUPS)
+        homeSourceLibraryOpen = true
+    }
+    render(MediaFilter.ALL)
+    showBrowseDialog(dialog, view)
+}
+
+private fun MainActivity.showBrowseDialog(dialog: Dialog, view: View) {
+    browsePageDialog?.dismiss()
+    browsePageDialog = dialog
+    dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+    dialog.setContentView(centeredContent(view))
+    dialog.setOnDismissListener { if (browsePageDialog === dialog) browsePageDialog = null }
+    dialog.window?.setBackgroundDrawable(color(R.color.bg).toDrawable())
+    dialog.show()
+    sizeBrowsePage(dialog)
+}
+
+internal fun MainActivity.sizeBrowsePage(dialog: Dialog) {
+    val wide = navigationLayout != MainNavigationLayout.BOTTOM
+    dialog.window?.apply {
+        clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        if (wide) addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL)
+        else clearFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL)
+        setGravity(if (wide) Gravity.END or Gravity.TOP else Gravity.CENTER)
+        val width = if (wide && shell.width > 0) shell.width else WindowManager.LayoutParams.MATCH_PARENT
+        setLayout(width, WindowManager.LayoutParams.MATCH_PARENT)
     }
 }
 
 
-internal fun MainActivity.renderHomeDirectory(key: String, preserveMediaFilter: Boolean = false) {
-    showingHomeDirectory = true
-    homeDisplayedEntries = emptyList()
-    redrawFilteredRows = null
-    content.removeAllViews()
-    renderSourcePicker()
-    sectionTitle.text = "群组"
-    val entries = courseCache.readAll(key)
-    addFilteredCourseRows(entries, sortable = false, preserveMediaFilter = preserveMediaFilter)
-    status.text = if (courseCache.readPage(key, 1) != null && entries.isEmpty()) "文件库暂无内容" else ""
-}
-
-
-internal fun MainActivity.loadRecentThumbnail(entry: PanEntry, icon: ImageView) {
-    val url = PanApi.thumbResize(entry.previewUrl, "c140_u90")
-    if (url.isEmpty() || url == entry.previewUrl) return
-    val account = verifiedAccount
-    val key = mediaCacheKey(account, entry) + ":thumbnail"
-    val item = ImagePreviewItem(entry.fileId, entry.name, key, url)
-    ImagePreviewLoader.load(item, SourceProvider.BAIDU, thumbnail = true) { result ->
-        val bytes = result.getOrNull()?.bytes ?: return@load
-        if (isDestroyed || account != verifiedAccount || !hasVerifiedAccount()) return@load
-        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@load
-        icon.clearColorFilter()
-        icon.setPadding(0, 0, 0, 0)
-        icon.scaleType = ImageView.ScaleType.CENTER_CROP
-        icon.clipToOutline = true
-        icon.setImageBitmap(bitmap)
-    }
-}
-
-
-internal fun MainActivity.resumeFromHistory(entry: PanEntry) {
+internal fun MainActivity.resumeFromHistory(entry: PanEntry, replay: Boolean = false) {
     playbackDirectory(entry, null)?.let { (queueKey, queue) ->
-        openEntry(entry, queue, queueKey)
+        openEntry(entry, queue, queueKey, replay)
         return
     }
     val listKey = PlaybackQueueState.listKey
@@ -516,15 +743,21 @@ internal fun MainActivity.resumeFromHistory(entry: PanEntry) {
         listKey?.startsWith("G:${entry.gid}:") == true ||
         listKey?.startsWith("D:") == true
     if (isDirectory && directoryQueue.any { sameEntry(it, entry) }) {
-        openEntry(entry, directoryQueue, listKey)
+        openEntry(entry, directoryQueue, listKey, replay)
     } else {
-        openEntry(entry, listOf(entry))
+        openEntry(entry, listOf(entry), replay = replay)
     }
 }
 
 
+/**
+ * 首页「最近播放」与播放历史页共用的记录集合：已完成与未完成混在一起，按最近播放倒序。
+ * 刚打开就退出产生的零进度记录（未完成且 seconds<=0）没有续播价值，直接过滤，
+ * 这样首页、历史页与清空统计用的是同一口径。
+ */
 internal fun MainActivity.currentHistoryItems(): List<AudioHistoryItem> =
     (audioHistory.recentAcrossGroups() + videoHistory.recentAcrossGroups())
+        .filter { it.completed || it.seconds > 0 }
         .sortedByDescending { it.updatedAt }
 
 
@@ -541,33 +774,26 @@ internal fun MainActivity.historyMeta(item: AudioHistoryItem, sourceNames: Map<S
 
 
 internal fun MainActivity.renderHomeSections(allowUnverified: Boolean = false) {
-    renderAudioHistory(allowUnverified)
-    renderHomeFavorites(allowUnverified)
-}
-
-
-internal fun MainActivity.renderAudioHistory(allowUnverified: Boolean = false) {
     historyPanel.removeAllViews()
-    if ((!allowUnverified && !hasVerifiedAccount()) || screen != Screen.HOME || folders.isNotEmpty()) return
+    if (!isHomeRoot()) return
     historyRefreshPending = false
-    val all = currentHistoryItems()
-    if (all.isEmpty()) return
-    val resumeItems = all.filter { !it.completed && it.seconds > 0 }.take(3)
-    val homeItems = resumeItems.ifEmpty { all.take(3) }
-    val sourceNames = shareSources().associate { it.id to it.name }
+    val recentItems = if (hasVerifiedAccount() || (allowUnverified && AccountScope.current.isNotEmpty())) {
+        currentHistoryItems().take(HOME_RECENT_LIMIT)
+    } else emptyList()
     val header = row().apply {
         gravity = Gravity.CENTER_VERTICAL
-        addView(TextView(this@renderAudioHistory).apply {
-            text = if (resumeItems.isEmpty()) "最近播放" else "继续播放"
-            textSize = 16f
+        setPadding(0, dp(14), 0, dp(10))
+        addView(TextView(this@renderHomeSections).apply {
+            text = "最近播放"
+            textSize = 14f
             setTypeface(null, Typeface.BOLD)
             setTextColor(color(R.color.ink))
         }, LinearLayout.LayoutParams(0, -2, 1f))
-        addView(TextView(this@renderAudioHistory).apply {
-            text = "播放记录"
+        addView(TextView(this@renderHomeSections).apply {
+            text = "播放历史 ›"
             textSize = 12f
             gravity = Gravity.CENTER_VERTICAL
-            minHeight = dp(48)
+            minHeight = dp(36)
             setPadding(dp(8), 0, 0, 0)
             setTextColor(color(R.color.accentInk))
             setBackgroundResource(android.R.drawable.list_selector_background)
@@ -576,9 +802,12 @@ internal fun MainActivity.renderAudioHistory(allowUnverified: Boolean = false) {
         })
     }
     historyPanel.addView(header)
-    if (homeItems.isEmpty()) return
+    if (recentItems.isEmpty()) {
+        historyPanel.addView(label("暂无播放记录", 13f))
+        return
+    }
     val resumeList = column().apply { setBackgroundResource(R.drawable.bg_rec_card) }
-    homeItems.forEach { item ->
+    recentItems.forEachIndexed { index, item ->
         val isVideo = PanApi.kindOf(item.entry) == MediaKind.VIDEO
         val card = layoutInflater.inflate(R.layout.view_rec_card, resumeList, false)
         card.findViewById<ImageView>(R.id.recIcon).apply {
@@ -586,9 +815,24 @@ internal fun MainActivity.renderAudioHistory(allowUnverified: Boolean = false) {
             setBackgroundResource(if (isVideo) R.drawable.bg_fmt_video else R.drawable.bg_fmt_audio)
             setColorFilter(color(R.color.accentInk))
         }
-        card.findViewById<TextView>(R.id.recName).text = item.entry.name
-        card.findViewById<TextView>(R.id.recMeta).text = historyMeta(item, sourceNames)
-        card.setOnClickListener { resumeFromHistory(item.entry) }
+        val name = card.findViewById<TextView>(R.id.recName)
+        name.text = item.entry.name
+        card.findViewById<TextView>(R.id.recMeta).text = when {
+            item.completed -> if (isVideo) "已看完" else "已听完"
+            item.duration > 0 -> "${formatAudioTime(item.seconds)} / ${formatAudioTime(item.duration)}"
+            else -> "${if (isVideo) "看到" else "听到"} ${formatAudioTime(item.seconds)}"
+        }
+        card.findViewById<android.widget.ProgressBar>(R.id.recProgress).apply {
+            visibility = if (item.duration > 0) View.VISIBLE else View.GONE
+            progress = item.progressPercent
+        }
+        if (index == 0) {
+            card.minimumHeight = dp(76)
+            name.textSize = 16f
+            card.findViewById<View>(R.id.recPlay).scaleX = 1.25f
+            card.findViewById<View>(R.id.recPlay).scaleY = 1.25f
+        }
+        card.setOnClickListener { resumeFromHistory(item.entry, replay = item.completed) }
         resumeList.addView(card)
     }
     historyPanel.addView(resumeList)
@@ -596,14 +840,13 @@ internal fun MainActivity.renderAudioHistory(allowUnverified: Boolean = false) {
 
 
 internal fun MainActivity.showPlayHistory() {
-    if (!hasVerifiedAccount() || screen != Screen.HOME || folders.isNotEmpty()) return
     val account = AccountScope.current
-    var items = currentHistoryItems()
-    if (items.isEmpty()) return
+    fun historyItems() = if (hasVerifiedAccount()) currentHistoryItems() else emptyList()
+    var items = historyItems()
     val sourceNames = shareSources().associate { it.id to it.name }
     val view = layoutInflater.inflate(R.layout.dialog_play_history, null, false)
     val subtitle = view.findViewById<TextView>(R.id.historySubtitle)
-    fun updateSubtitle() { subtitle.text = "${items.size} 条 · 点选继续播放" }
+    fun updateSubtitle() { subtitle.text = if (items.isEmpty()) "暂无播放记录" else "共 ${items.size} 条 · 点选播放" }
     updateSubtitle()
     val list = view.findViewById<ListView>(R.id.historyList)
     val dialog = Dialog(this)
@@ -635,11 +878,10 @@ internal fun MainActivity.showPlayHistory() {
                                 }
                                 content.findViewWithTag<View>(entryKey(entry))
                                     ?.findViewById<View>(R.id.itemFoot)?.visibility = View.GONE
-                                items = currentHistoryItems()
+                                items = historyItems()
                                 updateSubtitle()
                                 notifyDataSetChanged()
                                 renderHomeSections()
-                                if (items.isEmpty()) dialog.dismiss()
                                 toast("已删除播放记录")
                             }
                             true
@@ -651,49 +893,275 @@ internal fun MainActivity.showPlayHistory() {
         }
     }
     list.adapter = adapter
-    dialog.setContentView(view)
-    sizeSheet(dialog) { available ->
-        val maxHeight = sheetMaxHeight(available)
-        (dp(136) + minOf(items.size, 8) * dp(88))
-            .coerceIn(minOf(dp(280), maxHeight), maxHeight)
-    }
-    dialog.window?.apply {
-        setBackgroundDrawable(Color.TRANSPARENT.toDrawable())
-        setDimAmount(0.45f)
-        addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-        setWindowAnimations(R.style.SearchSheetAnimation)
-    }
-    dialog.setCanceledOnTouchOutside(true)
     view.findViewById<ImageView>(R.id.historyClose).setOnClickListener { dialog.dismiss() }
+    view.findViewById<TextView>(R.id.historyClear).setOnClickListener {
+        showHistoryCleanupOptions {
+            items = historyItems()
+            updateSubtitle()
+            adapter.notifyDataSetChanged()
+        }
+    }
     list.setOnItemClickListener { _, _, position, _ ->
         val item = items.getOrNull(position) ?: return@setOnItemClickListener
         dialog.dismiss()
-        if (account == AccountScope.current && hasVerifiedAccount()) resumeFromHistory(item.entry)
+        if (account == AccountScope.current && hasVerifiedAccount()) {
+            resumeFromHistory(item.entry, replay = item.completed)
+        }
     }
-    dialog.show()
+    showBrowseDialog(dialog, view)
 }
 
 
 @Suppress("DEPRECATION")
+/**
+ * 收藏页：两个页签。
+ * - 目录：`share_sources` 里除联系人以外的来源（来源即收藏），可点开浏览、长按移除、底部添加。
+ * - 文件：原来的文件级星标收藏。
+ * 首页归属不在这里表达 —— 首页是哪一个只在首页下拉里切换，靠 `home_monitor_id` 记住。
+ */
 internal fun MainActivity.renderFavorites() {
     status.text = ""
-    val page = layoutInflater.inflate(R.layout.view_favorites_page, content, false)
+    val page = layoutInflater.inflate(R.layout.view_favorites_page, content, false) as LinearLayout
     val list = page.findViewById<LinearLayout>(R.id.favList)
-    val items = favorites.all()
-    page.findViewById<TextView>(R.id.favCount).text = "共 ${items.size} 项"
-    page.findViewById<View>(R.id.favEmpty).visibility =
-        if (items.isEmpty()) View.VISIBLE else View.GONE
-    val transferred = if (items.any { !it.isDisk }) transferredIndex() else emptySet()
-    redrawFilteredRows = {
-        list.removeAllViews()
-        addCourseRows(list, items, transferred)
+    val empty = page.findViewById<View>(R.id.favEmpty)
+    val emptyIcon = page.findViewById<ImageView>(R.id.favEmptyIcon)
+    val emptyTitle = page.findViewById<TextView>(R.id.favEmptyTitle)
+    val emptyBody = page.findViewById<TextView>(R.id.favEmptyBody)
+    val emptyAction = page.findViewById<TextView>(R.id.favGoBrowse)
+    // ToolBar：左侧分段控件 + 右侧元信息，与网盘同一套规格。
+    val count = TextView(this).apply {
+        textSize = 11.5f
+        setTextColor(color(R.color.ink3))
     }
-    redrawFilteredRows?.invoke()
-    page.findViewById<TextView>(R.id.favGoBrowse).setOnClickListener {
-        showScreen(Screen.GROUPS)
+    val track = row().apply {
+        setBackgroundResource(R.drawable.bg_segment_track)
+        setPadding(dp(3), dp(3), dp(3), dp(3))
+    }
+    FavoriteTab.entries.forEach { tab ->
+        val item = headAction(if (tab == FavoriteTab.DIRECTORY) "目录" else "文件") {
+            if (favoriteTab == tab) return@headAction
+            favoriteTab = tab
+            content.removeAllViews()
+            renderFavorites()
+        }
+        setSegmentActive(item, favoriteTab == tab)
+        track.addView(item, LinearLayout.LayoutParams(-2, dp(34)).apply {
+            if (tab == FavoriteTab.FILE) marginStart = dp(2)
+        })
+    }
+    val toolBar = row().apply {
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(0, dp(8), 0, 0)
+    }
+    // 分段控件按内容宽度（与网盘一致），计数靠右；撑满会变成两个大开关。
+    toolBar.addView(track, LinearLayout.LayoutParams(-2, -2))
+    toolBar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+    toolBar.addView(count, LinearLayout.LayoutParams(-2, -2))
+    page.addView(toolBar, 0)
+    val directories = favoriteDirectories(shareSources())
+    if (favoriteTab == FavoriteTab.DIRECTORY) {
+        // 目录页签不是列表重绘场景，清掉文件页签遗留的重绘回调。
+        redrawFilteredRows = null
+        count.text = "已关注 ${directories.size} 个"
+        empty.visibility = if (directories.isEmpty()) View.VISIBLE else View.GONE
+        emptyIcon.setImageResource(R.drawable.ic_folder)
+        emptyTitle.text = "还没有关注的目录"
+        emptyBody.text = "添加一个目录，它会出现在首页，可随时切换。"
+        emptyAction.text = "添加目录"
+        emptyAction.setOnClickListener { addFavoriteDirectory() }
+        if (directories.isNotEmpty()) {
+            list.removeAllViews()
+            favoriteDirectorySections(directories).forEach { section ->
+                list.addView(favoriteSectionHeader(section.heading, section.members.size))
+                val card = column().apply { setBackgroundResource(R.drawable.bg_rec_card) }
+                section.members.forEachIndexed { index, source ->
+                    card.addView(favoriteDirectoryRow(source, last = index == section.members.lastIndex))
+                }
+                list.addView(card)
+            }
+            list.addView(favoriteOutlineButton("＋ 添加目录") { addFavoriteDirectory() })
+        }
+    } else {
+        val items = if (hasVerifiedAccount()) favorites.all() else emptyList()
+        count.text = "共 ${items.size} 项 · 仅保存在本机"
+        empty.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
+        emptyIcon.setImageResource(R.drawable.ic_star)
+        emptyTitle.text = "还没有收藏"
+        emptyBody.text = "在文件或目录右侧点一下星标，就会出现在这里，方便下次直接找到。"
+        emptyAction.text = "回到首页"
+        emptyAction.setOnClickListener { showScreen(Screen.HOME) }
+        val transferred = if (items.any { !it.isDisk }) transferredIndex() else emptySet()
+        redrawFilteredRows = {
+            if (items.isNotEmpty()) {
+                list.removeAllViews()
+                addCourseRows(list, items, transferred)
+            }
+        }
+        redrawFilteredRows?.invoke()
     }
     content.addView(page)
     renderCourseSwitch()
+}
+
+
+private fun MainActivity.favoriteSectionHeader(heading: String, size: Int): View = row().apply {
+    gravity = Gravity.CENTER_VERTICAL
+    setPadding(0, dp(18), 0, dp(8))
+    addView(TextView(this@favoriteSectionHeader).apply {
+        text = heading
+        textSize = 14f
+        setTypeface(typeface, Typeface.BOLD)
+        setTextColor(color(R.color.ink))
+    }, LinearLayout.LayoutParams(0, -2, 1f))
+    addView(TextView(this@favoriteSectionHeader).apply {
+        text = "$size 个"
+        textSize = 11.5f
+        setTextColor(color(R.color.ink3))
+    })
+}
+
+
+/** 目录行与通讯录同款：图标 + 名称 + 类型副信息 + 箭头；点开浏览，长按移除。 */
+private fun MainActivity.favoriteDirectoryRow(source: ShareSource, last: Boolean): View {
+    val cell = layoutInflater.inflate(R.layout.item_address_source, content, false)
+    val group = inferSourceKind(source.id, source.provider) == SourceKind.GROUP
+    cell.findViewById<ImageView>(R.id.addressIcon).apply {
+        setImageResource(if (group) R.drawable.ic_users else R.drawable.ic_folder)
+        setBackgroundResource(R.drawable.bg_fmt_folder)
+        setColorFilter(color(R.color.folderInk))
+    }
+    cell.findViewById<TextView>(R.id.addressName).text = source.name
+    cell.findViewById<TextView>(R.id.addressMeta).apply {
+        text = sourceMetaOf(source)
+        visibility = View.VISIBLE
+    }
+    cell.findViewById<View>(R.id.addressDivider).visibility =
+        if (last) View.GONE else View.VISIBLE
+    cell.setOnClickListener { openFavoriteDirectory(source) }
+    cell.setOnLongClickListener {
+        confirmRemoveFavoriteDirectory(source)
+        true
+    }
+    return cell
+}
+
+
+private fun MainActivity.favoriteOutlineButton(text: String, action: () -> Unit): TextView =
+    TextView(this).apply {
+        this.text = text
+        textSize = 13.5f
+        gravity = Gravity.CENTER
+        setTypeface(typeface, Typeface.BOLD)
+        setTextColor(color(R.color.ink))
+        setBackgroundResource(R.drawable.bg_outline_button)
+        isClickable = true
+        setOnClickListener { action() }
+        layoutParams = LinearLayout.LayoutParams(-1, dp(46)).apply { topMargin = dp(20) }
+    }
+
+
+/** 首页下拉的「管理收藏目录」：管理统一在收藏页目录页签。 */
+internal fun MainActivity.openFavoriteDirectories() {
+    favoriteTab = FavoriteTab.DIRECTORY
+    if (screen == Screen.FAVORITES) {
+        content.removeAllViews()
+        renderFavorites()
+    } else {
+        openFavorites()
+    }
+}
+
+
+private const val ADD_DIRECTORY_BY_FOLDER = "add-directory-folder"
+private const val ADD_DIRECTORY_BY_GROUP = "add-directory-group"
+
+
+internal fun MainActivity.addFavoriteDirectory() {
+    showChoiceSheet(
+        title = "添加目录",
+        subtitle = "目录会出现在首页，可随时切换",
+        choices = listOf(
+            SheetChoice("网盘目录", meta = "百度 / 夸克，从根目录勾选", tag = ADD_DIRECTORY_BY_FOLDER),
+            SheetChoice("百度群组", meta = "从群组列表勾选", tag = ADD_DIRECTORY_BY_GROUP),
+        ),
+        onSelect = { choice ->
+            when (choice.tag) {
+                ADD_DIRECTORY_BY_FOLDER -> chooseHomeDirectories()
+                else -> if (hasActiveSession(SourceProvider.BAIDU)) discoverSources(contacts = false)
+                else showLoginDialog()
+            }
+        },
+    )
+}
+
+
+internal fun MainActivity.openFavoriteDirectory(source: ShareSource) {
+    clearSelectionIfActive()
+    if (shareSources().none { it.id == source.id }) {
+        toast("目录已被移除")
+        refresh()
+        return
+    }
+    favoriteFolderOpen = false
+    homeSourceLibraryOpen = false
+    addressBookOpen = false
+    if (source.id != gid) setActiveGroup(source.id)
+    screen = Screen.GROUPS
+    recent = false
+    transferredOnly = false
+    folders.clear()
+    courseEntries.clear()
+    courseParentKey = ""
+    contentScroll.scrollTo(0, 0)
+    refresh(force = true)
+}
+
+
+private fun MainActivity.confirmRemoveFavoriteDirectory(source: ShareSource) {
+    AlertDialog.Builder(this)
+        .setTitle("移除「${source.name}」？")
+        .setMessage("不会删除网盘里的文件。移除后它不再出现在收藏和来源里。")
+        .setNegativeButton("取消", null)
+        .setPositiveButton("移除") { _, _ -> removeFavoriteDirectory(source) }
+        .show()
+}
+
+
+private fun MainActivity.removeFavoriteDirectory(source: ShareSource) {
+    val sources = shareSources()
+    if (sources.none { it.id == source.id }) return
+    val remaining = sources.filterNot { it.id == source.id }
+    val nextActive = nextActiveAfterRemove(remaining, gid, source.id)
+    val nextHome = nextHomeAfterRemove(remaining, homeMonitorId, source.id)
+    saveShareSources(remaining, nextActive)
+    if (nextActive != gid) setActiveGroup(nextActive)
+    applyHomeMonitor(nextHome)
+    toast("已移除「${source.name}」")
+    content.removeAllViews()
+    updateNav()
+    renderFavorites()
+}
+
+
+/** 首页挂哪个目录只由首页下拉决定；这里只在移除目录后修正落盘值。 */
+private fun MainActivity.updateHomeMonitorState(id: String): Boolean {
+    if (id == homeMonitorId) return false
+    homeMonitorId = id
+    homeCheckToken++
+    homeCheckInFlight = false
+    lastHomeCheckAt = 0L
+    if (screen == Screen.HOME) folders.clear()
+    folderPositionsByScreen.remove(Screen.HOME)
+    tabFolders.remove(Screen.HOME)
+    tabScroll.remove(Screen.HOME)
+    return true
+}
+
+private fun MainActivity.applyHomeMonitor(id: String) {
+    if (!updateHomeMonitorState(id)) return
+    getSharedPreferences("account_scope", Context.MODE_PRIVATE).edit {
+        putString(AccountScope.key("home_monitor_id"), id)
+    }
 }
 
 
@@ -759,24 +1227,64 @@ internal fun MainActivity.letterAvatar(initial: String): android.graphics.Bitmap
 }
 
 
-internal fun MainActivity.confirmClearHistory() {
+/**
+ * 播放历史清空入口：先选时间范围，再二次确认。
+ * 历史页与设置页共用这一套，避免两处口径分叉。
+ */
+private fun MainActivity.showHistoryCleanupOptions(onFinished: (() -> Unit)? = null) {
     val account = AccountScope.current
+    val ranges = HistoryCleanupRange.values()
     AlertDialog.Builder(this)
-        .setTitle("清除播放记录")
-        .setMessage("将清除当前账号在本机的播放记录和音视频续播点。网盘文件会保留。")
+        .setTitle("清空播放历史")
+        .setItems(ranges.map { it.label }.toTypedArray()) { _, which ->
+            if (account != AccountScope.current) return@setItems
+            confirmHistoryCleanup(ranges[which], onFinished)
+        }
         .setNegativeButton("取消", null)
-        .setPositiveButton("清除") { _, _ ->
+        .show()
+}
+
+private fun MainActivity.confirmHistoryCleanup(
+    range: HistoryCleanupRange,
+    onFinished: (() -> Unit)?,
+) {
+    if (!hasVerifiedAccount()) {
+        toast("请先登录网盘账号")
+        return
+    }
+    val account = AccountScope.current
+    val cutoff = HistoryCleanupLogic.cutoff(System.currentTimeMillis(), range)
+    val audio = audioHistory.scoped(account)
+    val video = videoHistory.scoped(account)
+    val progress = getSharedPreferences("video_progress", Context.MODE_PRIVATE)
+    val count = HistoryCleanupLogic.matchingCount(
+        audio.recentAcrossGroups() + video.recentAcrossGroups(), { it.updatedAt }, cutoff,
+    )
+    val all = range == HistoryCleanupRange.ALL
+    if (count == 0 && !all) {
+        toast(HistoryCleanupLogic.resultMessage(0))
+        return
+    }
+    AlertDialog.Builder(this)
+        .setTitle("清空播放历史")
+        .setMessage(HistoryCleanupLogic.confirmMessage(range, count))
+        .setNegativeButton("取消", null)
+        .setPositiveButton("删除") { _, _ ->
             if (account != AccountScope.current) return@setPositiveButton
             AppIo.execute {
-                audioHistory.scoped(account).clear()
-                val progress = getSharedPreferences("video_progress", android.content.Context.MODE_PRIVATE)
-                videoHistory.scoped(account).clear(progress)
+                val removed = audio.pruneBefore(cutoff) + video.pruneBefore(cutoff, progress)
                 runOnUiThread {
                     if (isDestroyed || isFinishing || account != AccountScope.current) return@runOnUiThread
-                    toast("播放记录已清除")
-                    refresh()
+                    toast(if (all) "已清除全部播放记录和续播点" else HistoryCleanupLogic.resultMessage(removed))
+                    if (isHomeRoot()) renderHomeSections()
+                    onFinished?.invoke()
                 }
             }
         }
         .show()
+}
+
+/** 设置页「清除播放记录」：沿用同一套范围选项，清完刷新当前页。 */
+internal fun MainActivity.confirmClearHistory() {
+    showHistoryCleanupOptions { refresh() }
 }

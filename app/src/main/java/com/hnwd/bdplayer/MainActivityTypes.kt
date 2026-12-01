@@ -56,6 +56,7 @@ internal data class SheetChoice(
     val meta: String = "",
     val checked: Boolean = false,
     val tag: Any? = null,
+    val group: String = "",
 )
 
 internal data class FolderPosition(

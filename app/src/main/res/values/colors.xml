@@ -12,6 +12,7 @@
     <color name="accent">#3B4CCB</color>
     <color name="accentSoft">#DFE1FF</color>
     <color name="accentInk">#2E3BB2</color>
+    <color name="accentWash">#2E3B4CCB</color>
     <color name="onAccent">#FFFFFF</color>
     <color name="ok">#2C6A4E</color>
     <color name="okSoft">#C3EBD8</color>

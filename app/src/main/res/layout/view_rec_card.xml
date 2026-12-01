@@ -49,13 +49,25 @@
             android:maxLines="1"
             android:textColor="@color/ink3"
             android:textSize="12sp" />
+
+        <ProgressBar
+            android:id="@+id/recProgress"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="4dp"
+            android:layout_marginTop="5dp"
+            android:max="100"
+            android:progressDrawable="@drawable/progress_round"
+            android:visibility="gone" />
     </LinearLayout>
 
     <ImageView
+        android:id="@+id/recPlay"
         android:layout_width="28dp"
         android:layout_height="28dp"
+        android:background="@drawable/bg_play_accent"
         android:importantForAccessibility="no"
         android:padding="5dp"
         android:src="@drawable/ic_play"
-        app:tint="@color/accentInk" />
+        app:tint="@color/onAccent" />
 </LinearLayout>

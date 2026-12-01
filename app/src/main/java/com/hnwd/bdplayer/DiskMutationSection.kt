@@ -69,6 +69,33 @@ internal interface DiskMutationHost {
     fun delay(millis: Long, action: () -> Unit)
 }
 
+internal fun DiskMutationHost.promptDiskName(title: String, action: String, initial: String, onSave: (String) -> Unit) {
+    val activity = hostActivity
+    val session = probeId
+    val input = EditText(activity).apply {
+        hint = "名称"
+        isSingleLine = true
+        setText(initial)
+        setSelection(initial.length)
+    }
+    val dialog = AlertDialog.Builder(activity)
+        .setTitle(title)
+        .setView(activity.padded(input))
+        .setNegativeButton("取消", null)
+        .setPositiveButton(action, null)
+        .show()
+    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+        val name = input.text.toString().trim()
+        val error = diskNameError(name)
+        if (error != null) {
+            input.error = error
+        } else {
+            dialog.dismiss()
+            if (session == probeId && name != initial) onSave(name)
+        }
+    }
+}
+
 /**
  * 网盘文件管理：所有对网盘产生副作用的操作集中在这里。
  *
@@ -175,36 +202,10 @@ internal class DiskMutationSection(private val host: DiskMutationHost) {
         host.say(message)
     }
 
-    private fun promptDiskName(title: String, action: String, initial: String, onSave: (String) -> Unit) {
-        val session = host.probeId
-        val input = EditText(activity).apply {
-            hint = "名称"
-            isSingleLine = true
-            setText(initial)
-            setSelection(initial.length)
-        }
-        val dialog = AlertDialog.Builder(activity)
-            .setTitle(title)
-            .setView(activity.padded(input))
-            .setNegativeButton("取消", null)
-            .setPositiveButton(action, null)
-            .show()
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            val name = input.text.toString().trim()
-            val error = diskNameError(name)
-            if (error != null) {
-                input.error = error
-            } else {
-                dialog.dismiss()
-                if (session == host.probeId && name != initial) onSave(name)
-            }
-        }
-    }
-
     fun promptNewFolder() {
         if (!host.onDiskScreen() || !host.sessionReady()) return
         val dir = host.diskDir()
-        promptDiskName("新建文件夹", "创建", "") { name ->
+        host.promptDiskName("新建文件夹", "创建", "") { name ->
             runDiskWrite { token ->
                 submitWrite("新建文件夹", PanApi.createFolder(token, PanApi.diskPath(dir, name))) {
                     afterDiskMutation("已创建文件夹")
@@ -214,7 +215,7 @@ internal class DiskMutationSection(private val host: DiskMutationHost) {
     }
 
     fun promptRename(entry: PanEntry) {
-        promptDiskName("重命名", "保存", entry.name) { name ->
+        host.promptDiskName("重命名", "保存", entry.name) { name ->
             runDiskWrite { token ->
                 submitWrite("重命名", PanApi.renameItem(token, entry, name)) {
                     afterDiskMutation("已重命名")
@@ -772,7 +773,7 @@ internal class DiskMutationSection(private val host: DiskMutationHost) {
                 host.say("正在读取目录，请稍候")
                 return@setOnClickListener
             }
-            promptDiskName("新建文件夹", "创建", "") { name ->
+            host.promptDiskName("新建文件夹", "创建", "") { name ->
                 // 输入期间目录可能重新开始加载，用纯逻辑再做一次门禁。
                 val error = transferFolderCreateError(name, loading)
                 if (error != null) {

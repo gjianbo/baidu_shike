@@ -80,14 +80,6 @@ internal class PdfPreviewSection(
 
     fun open(entry: PanEntry) {
         val quark = entry.provider == SourceProvider.QUARK
-        // 夸克 pdf/preview 给的是原件直链且非会员有约 50MB 的官方下载上限，直接给准确提示；
-        // 百度 docview 常把 240MB 原件转成 29.6MB 副本，按原始大小预拦会误伤，
-        // 实际要下多少只有响应头的 Content-Length 知道，判定放在 PdfFileFetcher。
-        if (quark && quarkPdfTooLarge(entry.size)) {
-            host.setStatus("")
-            host.say(QUARK_PDF_TOO_LARGE_MESSAGE)
-            return
-        }
         if (if (quark) !host.sessionReady(SourceProvider.QUARK) else !host.accountVerified()) {
             host.setStatus("请确认网盘登录后重试。")
             return

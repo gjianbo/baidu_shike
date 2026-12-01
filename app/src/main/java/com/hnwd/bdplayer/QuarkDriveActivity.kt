@@ -332,7 +332,7 @@ class QuarkDriveActivity : AppCompatActivity() {
         if (!file.directory) actions += "下载原文件" to { download(file) }
         actions += "重命名" to {
             prompt("重命名", file.name) { name ->
-                if (name != file.name) mutate { it.rename(file, name) }
+                if (name != file.name) mutate { it.rename(file.id, name) }
             }
         }
         actions += "移动" to {

@@ -2,6 +2,7 @@ package com.hnwd.bdplayer
 
 import android.content.Context
 import androidx.core.content.edit
+import org.json.JSONObject
 
 /**
  * 在线转码流的清晰度档位（`stream_type`）。
@@ -49,6 +50,35 @@ internal fun qualityCandidates(origin: EntryOrigin, quality: VideoQuality): List
     } else {
         listOf(StreamType.HEVC_1080, StreamType.H264_480)
     }
+}
+
+/** Rank the playable Quark variants by their actual frame size, including portrait videos. */
+internal fun selectQuarkVideoInfo(data: JSONObject, quality: VideoQuality): JSONObject? {
+    val variants = data.optJSONArray("video_list") ?: return null
+    val preferred = data.optString("default_resolution")
+    val playable = (0 until variants.length()).mapNotNull { index ->
+        val variant = variants.optJSONObject(index) ?: return@mapNotNull null
+        val info = variant.optJSONObject("video_info") ?: return@mapNotNull null
+        if (!variant.optBoolean("accessable", true) || !info.optBoolean("success", true) ||
+            info.optString("url").isBlank()
+        ) return@mapNotNull null
+        (variant.optString("resolution") == preferred) to info
+    }
+    val measured = playable.mapNotNull { (isDefault, info) ->
+        val width = info.optInt("width")
+        val height = info.optInt("height")
+        val lines = if (width > 0 && height > 0) minOf(width, height) else height
+        if (lines > 0) Triple(lines, isDefault, info) else null
+    }.sortedWith(compareByDescending<Triple<Int, Boolean, JSONObject>> { it.first }.thenByDescending { it.second })
+    val maxLines = when (quality) {
+        VideoQuality.AUTO -> Int.MAX_VALUE
+        VideoQuality.FHD -> 1080
+        VideoQuality.HD -> 720
+        VideoQuality.SD -> 480
+    }
+    val chosen = measured.firstOrNull { it.first <= maxLines }
+        ?: measured.firstOrNull { it.first == measured.last().first }
+    return chosen?.third ?: (playable.firstOrNull { it.first } ?: playable.firstOrNull())?.second
 }
 
 /**

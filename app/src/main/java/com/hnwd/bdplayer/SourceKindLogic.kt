@@ -1,5 +1,17 @@
 package com.hnwd.bdplayer
 
+internal fun pickHomeMonitor(
+    monitors: List<ShareSource>,
+    savedId: String,
+    previousSourceId: String,
+    connected: (SourceProvider) -> Boolean,
+): ShareSource? =
+    monitors.firstOrNull { it.id == savedId }
+        ?: monitors.firstOrNull { it.id == previousSourceId && connected(it.provider) }
+        ?: monitors.firstOrNull { connected(it.provider) }
+        ?: monitors.firstOrNull { it.id == previousSourceId }
+        ?: monitors.firstOrNull()
+
 /**
  * 来源类型（群组 / 联系人 / 网盘目录）的纯决策。
  *
@@ -11,10 +23,6 @@ package com.hnwd.bdplayer
  * 判据一律只看 id（[sourceKindOf]），不依赖 [ShareSource.kind] 这个冗余展示字段 ——
  * 老数据、单测里手动构造的来源都可能没给 kind。
  */
-
-/** 首页缓存 key：联系人走 roots（列目录）；群组与网盘目录走 recent（首页快照）。 */
-internal fun homeSourceKeyOf(sourceId: String, kind: SourceKind): String =
-    if (kind == SourceKind.CONTACT) "roots:$sourceId" else "recent:$sourceId"
 
 /** 关注目录属于个人网盘，使用播放器和网盘写操作都能识别的缓存键。 */
 internal fun sourceRootCacheKey(sourceId: String): String =
@@ -52,12 +60,9 @@ internal fun rootPaginationIsRecords(kind: SourceKind): Boolean = kind == Source
 /** 联系人游标取 records.cursor；群组取顶层 last_msg_time。 */
 internal fun rootCursorIsRecords(kind: SourceKind): Boolean = kind == SourceKind.CONTACT
 
-/** 首页后台检查只针对群组来源；联系人与网盘目录都跳过。 */
-internal fun shouldCheckHomeInBackground(kind: SourceKind): Boolean = kind == SourceKind.GROUP
-
 /** 来源下拉副标题：三类百度来源 + 夸克。 */
 internal fun sourceMetaOf(source: ShareSource): String = when {
-    source.provider == SourceProvider.QUARK -> "夸克 · 监控目录"
+    source.provider == SourceProvider.QUARK -> "夸克 · 网盘目录"
     sourceKindOf(source.id) == SourceKind.CONTACT -> "百度 · 联系人"
     sourceKindOf(source.id) == SourceKind.DIRECTORY -> "百度 · 网盘目录"
     else -> "百度 · 群组"

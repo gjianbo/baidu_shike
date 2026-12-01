@@ -36,7 +36,8 @@ internal fun Activity.row() = LinearLayout(this).apply { orientation = LinearLay
 internal fun Activity.label(value: String, size: Float) = TextView(this).apply {
     text = value
     textSize = size
-    setTextColor(Color.rgb(52, 38, 30))
+    // 用主题正文色：硬编码深棕在深色主题下几乎看不见。
+    setTextColor(color(R.color.ink))
     setPadding(0, dp(10), 0, dp(10))
 }
 

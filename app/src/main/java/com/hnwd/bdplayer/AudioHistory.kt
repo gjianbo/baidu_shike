@@ -138,8 +138,47 @@ internal class AudioHistory(private val preferences: SharedPreferences, private 
         Unit
     }
 
+    /**
+     * 按时间阈值批量清理当前账号的播放记录，返回实际删除条数。
+     *
+     * 与 [clear] 不同：只删命中条目，保留项原样写回；视频续播点必须按 entryKey
+     * 逐条精确删除，不能像 [clear] 那样按账号前缀整表清，否则保留下来的记录会
+     * 丢失续播进度。被删条目正在进行的 [Recording] 同步失效，避免播放结束时
+     * 又把记录写回来。
+     */
+    fun pruneBefore(cutoff: Long, videoProgress: SharedPreferences? = null): Int = synchronized(recordings) {
+        if (cutoff == Long.MAX_VALUE) return@synchronized clear(videoProgress)
+        val scope = account ?: AccountScope.current
+        val history = scoped(scope)
+        val prefix = AccountScope.prefix(scope)
+        // 先取键快照：写回会让 PrefIndex 失效，遍历中改表会踩到视图变更。
+        val buckets = PrefIndex.keys(preferences).filter { it.startsWith(prefix) }.toList()
+        var removed = 0
+        buckets.forEach { storageKey ->
+            val bucket = storageKey.removePrefix(prefix)
+            val items = history.recentBucket(bucket)
+            val (doomed, kept) = items.partition { HistoryCleanupLogic.shouldRemove(it.updatedAt, cutoff) }
+            if (doomed.isEmpty()) return@forEach
+            history.writeBucket(bucket, kept)
+            removed += doomed.size
+            recordings.keys.removeAll { recording ->
+                recording.matches(preferences, scope) &&
+                    doomed.any { sameFile(recording.entry, it.entry) }
+            }
+            videoProgress?.edit {
+                doomed.forEach { item ->
+                    val entry = item.entry
+                    remove(AccountScope.key(entryKey(entry), scope))
+                    if (!entry.isDisk) remove(legacyVideoKey(entry, scope))
+                }
+            }
+        }
+        removed
+    }
+
     fun clear(videoProgress: SharedPreferences? = null) = synchronized(recordings) {
         val scope = account ?: AccountScope.current
+        val count = scoped(scope).recentAcrossGroups().size
         recordings.keys.removeAll { it.matches(preferences, scope) }
         val prefix = AccountScope.prefix(scope)
         preferences.edit {
@@ -148,7 +187,7 @@ internal class AudioHistory(private val preferences: SharedPreferences, private 
         videoProgress?.edit {
             PrefIndex.keys(videoProgress).filter { it.startsWith(prefix) }.forEach { remove(it) }
         }
-        Unit
+        count
     }
 
     private fun sameFile(first: PanEntry, second: PanEntry): Boolean =

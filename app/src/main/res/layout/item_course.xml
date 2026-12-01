@@ -11,7 +11,7 @@
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingLeft="4dp"
+        android:paddingLeft="0dp"
         android:paddingRight="4dp"
         android:paddingBottom="11dp">
 
@@ -35,7 +35,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:importantForAccessibility="no"
-                android:padding="12dp" />
+                android:padding="10dp" />
 
             <LinearLayout
                 android:id="@+id/itemAudioLoading"

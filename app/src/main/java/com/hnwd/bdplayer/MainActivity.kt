@@ -62,6 +62,7 @@ import androidx.media3.session.SessionToken
 import com.google.android.material.snackbar.Snackbar
 import com.google.common.util.concurrent.ListenableFuture
 import java.io.File
+import java.lang.ref.WeakReference
 import java.net.URL
 import java.util.concurrent.Executor
 import org.json.JSONArray
@@ -91,8 +92,8 @@ class MainActivity : AppCompatActivity() {
     internal lateinit var downloadBadge: TextView
     internal lateinit var sectionRow: LinearLayout
     internal lateinit var sectionTitle: TextView
-    internal lateinit var sortButton: TextView
-    internal lateinit var btnSelect: TextView
+    internal lateinit var btnSortIcon: ImageView
+    internal lateinit var btnFilterIcon: ImageView
     internal lateinit var batchBar: View
     internal lateinit var batchCount: TextView
     internal lateinit var batchAll: TextView
@@ -237,14 +238,18 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private data class UploadTarget(
+    internal data class UploadTarget(
         val provider: SourceProvider, val accountId: String, val dir: String, val folderId: String,
     )
 
     private var pendingUploadTarget: UploadTarget? = null
     internal var collectorSheetDialog: android.app.Dialog? = null
+    internal var browsePageDialog: android.app.Dialog? = null
     // 空字符串表示收到了文本分享，但其中没有可识别的视频链接。
     private var pendingSharedVideo: String? = null
+    private var pendingSharedFiles: List<Uri> = emptyList()
+    private var sharedUploadTarget: CollectorTarget? = null
+    private var sharedUploadDialog: android.app.Dialog? = null
     private var clipboardPrompt: AlertDialog? = null
     private var pendingClipboardConfirmation = false
     private val attemptedClipboardLinks = mutableSetOf<String>()
@@ -272,7 +277,6 @@ class MainActivity : AppCompatActivity() {
 
     internal var mediaFilter = MediaFilter.ALL
     internal var redrawFilteredRows: (() -> Unit)? = null
-    internal var showingHomeDirectory = false
     internal lateinit var mediaChips: List<TextView>
 
     // V02-2 批量操作
@@ -286,7 +290,9 @@ class MainActivity : AppCompatActivity() {
     internal val folders = mutableListOf<PanEntry>()
     internal val courseEntries = mutableListOf<PanEntry>()
     internal var courseParentKey = ""
-    internal val folderPositions = mutableMapOf<List<String>, FolderPosition>()
+    internal val folderPositionsByScreen = mutableMapOf<Screen, MutableMap<List<String>, FolderPosition>>()
+    internal val folderPositions: MutableMap<List<String>, FolderPosition>
+        get() = folderPositionsByScreen.getOrPut(screen) { mutableMapOf() }
     internal var searchRequestId = 0
 
     internal var courseRequestId = 0
@@ -334,16 +340,25 @@ class MainActivity : AppCompatActivity() {
     internal var ready = false
     @Volatile internal var requestId = 0
     internal var gid = ""
-    /** 网盘页当前网盘，与首页/群组的来源状态相互独立（v0.3 §8 #7）。 */
+    internal var homeMonitorId = ""
+    internal val browseSourceId: String get() = if (screen == Screen.HOME) homeMonitorId else gid
+    /** 网盘页当前网盘独立于来源选择。 */
     internal var diskProvider = SourceProvider.BAIDU
     internal var bdstoken = ""
-    internal var homeGroupChip: TextView? = null
-    internal lateinit var btnFavorites: View
-    internal lateinit var favBadge: TextView
+    internal lateinit var homeMonitorPicker: View
+    internal lateinit var dirBarName: TextView
+    internal lateinit var dirBarMeta: TextView
+    internal lateinit var homeMonitorRefresh: View
     internal lateinit var btnBack: View
     internal val tabFolders = mutableMapOf<Screen, List<PanEntry>>()
     internal val tabScroll = mutableMapOf<Screen, Int>()
     internal var favoritesOrigin = Screen.HOME
+    internal var favoriteTab: FavoriteTab = FavoriteTab.DIRECTORY
+    internal var favoritesOriginAddressBook = false
+    internal var favoriteFolderOpen = false
+    internal var homeSourceLibraryOpen = false
+    internal var favoritesScrollY = 0
+    internal var addressBookOpen = false
     internal var loginPending = false
     internal var pickingSource = false
     /** 添加登录流程中，登录成功后要接着打开的来源选择器。 */
@@ -358,8 +373,10 @@ class MainActivity : AppCompatActivity() {
     internal var invalidatedRenewedPlaybackId: String? = null
     internal var checkingAccount = false
     internal var homeDisplayedEntries: List<PanEntry> = emptyList()
-    internal var pendingHomeUpdate: List<PanEntry>? = null
-    internal var pendingHomeUpdateNote = ""
+    internal val homeUpdates = mutableMapOf<String, List<Pair<PanEntry, Long>>>()
+    /** 群组「最近更新」的检查节流：账号与来源 → 上次成功检查时间。 */
+    internal val updateCheckAt = mutableMapOf<String, Long>()
+    internal var updateCheckInFlight: Pair<String, Int>? = null
     internal var homeCheckInFlight = false
     internal var homeCheckToken = 0
     internal var lastHomeCheckAt = 0L
@@ -370,10 +387,12 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         readDownloadVerification(intent)
-        if (savedInstanceState == null) readSharedVideo(intent)
+        if (savedInstanceState == null) readSystemShare(intent)
         else {
             pendingSharedVideo = savedInstanceState.getString(STATE_SHARED_VIDEO)
             pendingClipboardConfirmation = savedInstanceState.getBoolean("shared_video_from_clipboard")
+            pendingSharedFiles = savedInstanceState.getParcelableArrayList<Uri>(STATE_SHARED_FILES).orEmpty()
+            sharedUploadTarget = restoreSharedUploadTarget(savedInstanceState.getBundle(STATE_SHARED_UPLOAD_TARGET))
         }
         savedInstanceState?.getBundle(STATE_UPLOAD_TARGET)?.let { saved ->
             val provider = SourceProvider.entries.firstOrNull { it.name == saved.getString("provider") }
@@ -404,7 +423,7 @@ class MainActivity : AppCompatActivity() {
         }
         PreviewCache.get(this).scheduleTrim()
         AccountScope.init(this)
-        DriveSourceRouter.bindActiveSource(this) { gid }
+        DriveSourceRouter.bindActiveSource(this) { browseSourceId }
         diskProvider = runCatching {
             SourceProvider.valueOf(
                 getSharedPreferences("account_scope", MODE_PRIVATE)
@@ -417,6 +436,7 @@ class MainActivity : AppCompatActivity() {
         favorites = Favorites(getSharedPreferences("favorites", MODE_PRIVATE))
         courseCache = CourseCache(getSharedPreferences("course_cache", MODE_PRIVATE))
         gid = readActiveSource()
+        syncHomeMonitor()
         val frame = FrameLayout(this).apply { setBackgroundColor(color(R.color.bg)) }
         native = column().apply { setBackgroundColor(color(R.color.bg)) }
         web = WebView(this).apply {
@@ -527,7 +547,8 @@ class MainActivity : AppCompatActivity() {
         sourceButton = shell.findViewById(R.id.btnBrowse)
         sectionRow = shell.findViewById(R.id.sectionRow)
         sectionTitle = shell.findViewById(R.id.sectionTitle)
-        sortButton = shell.findViewById(R.id.sortButton)
+        btnSortIcon = shell.findViewById(R.id.btnSortIcon)
+        btnFilterIcon = shell.findViewById(R.id.btnFilterIcon)
         crumbsScroll = shell.findViewById(R.id.crumbsScroll)
         crumbsRow = shell.findViewById(R.id.crumbsRow)
         filterBar = shell.findViewById(R.id.filterBar)
@@ -574,42 +595,37 @@ class MainActivity : AppCompatActivity() {
         navRoots = listOf(
             shell.findViewById(R.id.navHome),
             shell.findViewById(R.id.navDisk),
-            shell.findViewById(R.id.navGroups),
+            shell.findViewById(R.id.navFavorites),
             shell.findViewById(R.id.navSettings),
         )
         // 启动期点击先排队：首帧 refresh 之前视图尚未就绪，直接 showScreen 会碰未初始化字段
         navRoots.forEachIndexed { index, root ->
             root.setOnClickListener {
+                browsePageDialog?.dismiss()
                 val target = navScreens[index]
-                if (chromeReady) showScreen(target) else pendingNavTarget = target
+                if (chromeReady) {
+                    if (target == Screen.FAVORITES) openFavorites() else showScreen(target)
+                } else pendingNavTarget = target
             }
         }
-        btnFavorites = shell.findViewById(R.id.btnFavorites)
-        favBadge = shell.findViewById(R.id.favBadge)
         btnBack = shell.findViewById(R.id.btnBack)
-        btnFavorites.setOnClickListener { openFavorites() }
-        btnBack.setOnClickListener { closeFavorites() }
+        btnBack.setOnClickListener {
+            if (folders.isNotEmpty()) returnToFolder(folders.lastIndex) else backFromDriveSource()
+        }
+        shell.findViewById<View>(R.id.drivePersonal).setOnClickListener { openPersonalDrive() }
+        shell.findViewById<View>(R.id.driveContacts).setOnClickListener { openAddressBook() }
         btnDownloads = shell.findViewById(R.id.btnDownloads)
         downloadBadge = shell.findViewById(R.id.downloadBadge)
         btnDownloads.setOnClickListener { openDownloads() }
         updateDownloadBadge()
-        homeGroupChip = TextView(this).apply {
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(color(R.color.ink2))
-            setBackgroundResource(R.drawable.bg_source_chip)
-            gravity = Gravity.CENTER
-            setPadding(dp(10), 0, dp(10), 0)
-            compoundDrawablePadding = dp(4)
-            setCompoundDrawablesRelativeWithIntrinsicBounds(
-                R.drawable.ic_users, 0, R.drawable.ic_chevron_down, 0,
-            )
-            visibility = View.GONE
-            setOnClickListener { chooseSource() }
+        homeMonitorPicker = shell.findViewById<View>(R.id.homeMonitorPicker).apply {
+            setOnClickListener { chooseHomeMonitor() }
         }
-        sectionRow.addView(homeGroupChip, 1, LinearLayout.LayoutParams(-2, dp(44)).apply {
-            marginEnd = dp(8)
-        })
+        dirBarName = shell.findViewById(R.id.dirBarName)
+        dirBarMeta = shell.findViewById(R.id.dirBarMeta)
+        homeMonitorRefresh = shell.findViewById<View>(R.id.homeMonitorRefresh).apply {
+            setOnClickListener { requestBrowseRefresh() }
+        }
         status = shell.findViewById(R.id.status)
         nowPlaying = shell.findViewById(R.id.miniPlayer)
         historyPanel = shell.findViewById(R.id.historyPanel)
@@ -630,14 +646,13 @@ class MainActivity : AppCompatActivity() {
         }
         refreshButton = shell.findViewById(R.id.btnRefresh)
         refreshButton.setOnClickListener { requestBrowseRefresh() }
-        sortButton.setOnClickListener { showCourseSort() }
-        btnSelect = shell.findViewById(R.id.btnSelect)
+        btnSortIcon.setOnClickListener { showCourseSort() }
+        btnFilterIcon.setOnClickListener { showFilterSheet() }
         batchBar = shell.findViewById(R.id.batchBar)
         batchCount = shell.findViewById(R.id.batchCount)
         batchAll = shell.findViewById(R.id.batchAll)
         batchFav = shell.findViewById(R.id.batchFav)
         batchDone = shell.findViewById(R.id.batchDone)
-        btnSelect.setOnClickListener { enterSelection() }
         batchAll.setOnClickListener { selectAllVisible() }
         batchFav.setOnClickListener { batchFavoriteSelected() }
         batchDone.setOnClickListener { exitSelection() }
@@ -737,6 +752,12 @@ class MainActivity : AppCompatActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString(STATE_SCREEN, screen.name)
+        outState.putBoolean("address_book_open", addressBookOpen)
+        outState.putBoolean("favorites_origin_address_book", favoritesOriginAddressBook)
+        outState.putBoolean("favorite_folder_open", favoriteFolderOpen)
+        outState.putBoolean("home_source_library_open", homeSourceLibraryOpen)
+        outState.putInt("favorites_scroll", favoritesScrollY)
+        outState.putString("favorite_tab", favoriteTab.name)
         outState.putString(STATE_FILTER, mediaFilter.name)
         outState.putBoolean(STATE_TRANSFERRED_ONLY, transferredOnly)
         outState.putString(STATE_FAVORITES_ORIGIN, favoritesOrigin.name)
@@ -753,6 +774,10 @@ class MainActivity : AppCompatActivity() {
         }
         outState.putString(STATE_SHARED_VIDEO, pendingSharedVideo)
         outState.putBoolean("shared_video_from_clipboard", pendingClipboardConfirmation)
+        if (pendingSharedFiles.isNotEmpty()) {
+            outState.putParcelableArrayList(STATE_SHARED_FILES, ArrayList(pendingSharedFiles))
+            sharedUploadTarget?.let { outState.putBundle(STATE_SHARED_UPLOAD_TARGET, it.saveSharedUploadTarget()) }
+        }
         super.onSaveInstanceState(outState)
     }
 
@@ -787,7 +812,7 @@ class MainActivity : AppCompatActivity() {
         // 从夸克登录页返回后，设置页的网盘登录态需要重算。
         if (screen == Screen.SETTINGS && ready) refresh()
         // 分享意图优先；没有分享意图时再看一眼剪贴板，迟一点问，避开首屏渲染。
-        if (pendingSharedVideo == null) {
+        if (pendingSharedVideo == null && pendingSharedFiles.isEmpty()) {
             shell.removeCallbacks(clipboardCheck)
             shell.postDelayed(clipboardCheck, 600L)
         }
@@ -798,7 +823,7 @@ class MainActivity : AppCompatActivity() {
         setIntent(intent)
         readDownloadVerification(intent)
         verifyPendingDownload()
-        readSharedVideo(intent)
+        readSystemShare(intent)
         openPendingSharedVideo()
         if (intent.action == ACTION_OPEN_PLAYER) {
             // Activity 存活时 controller / 账号校验可能仍在异步建立，openCurrentPlayback()
@@ -811,10 +836,35 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun readSharedVideo(intent: Intent) {
-        if (intent.action != Intent.ACTION_SEND || !"text/plain".equals(intent.type, ignoreCase = true)) return
-        val text = runCatching { intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() }.getOrNull().orEmpty()
-        // 只处理文本，不读取外部 URI；解析后只保留受支持平台的链接。
+    @Suppress("DEPRECATION")
+    private fun readSystemShare(intent: Intent) {
+        val action = intent.action
+        if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return
+        val clip = intent.clipData
+        val extraUris = runCatching {
+            if (action == Intent.ACTION_SEND_MULTIPLE) {
+                intent.getParcelableArrayListExtra<android.os.Parcelable>(Intent.EXTRA_STREAM).orEmpty()
+                    .filterIsInstance<Uri>()
+            } else {
+                listOfNotNull(intent.getParcelableExtra<android.os.Parcelable>(Intent.EXTRA_STREAM) as? Uri)
+            }
+        }.getOrDefault(emptyList())
+        val items = List(clip?.itemCount ?: 0) { clip?.getItemAt(it) }.filterNotNull()
+        val uris = (extraUris + items.mapNotNull { it.uri }).distinct()
+        val isTextShare = action == Intent.ACTION_SEND && intent.type.orEmpty().startsWith("text/", ignoreCase = true)
+        clearSharedFileDraft()
+        if (uris.isNotEmpty() || !isTextShare) {
+            pendingSharedVideo = null
+            pendingClipboardConfirmation = false
+            clipboardPrompt?.dismiss()
+            intent.action = null
+            intent.removeExtra(Intent.EXTRA_STREAM)
+            if (uris.isNotEmpty() && uris.all(::hasSharedFilePermission)) pendingSharedFiles = uris
+            else toast("无法读取完整的分享文件，请重新分享")
+            return
+        }
+        val text = runCatching { intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() }.getOrNull()
+            ?: items.firstNotNullOfOrNull { it.text?.toString() }.orEmpty()
         clipboardPrompt?.dismiss()
         pendingClipboardConfirmation = false
         pendingSharedVideo = VideoCollectorLogic.parse(text)?.canonicalUrl.orEmpty()
@@ -832,7 +882,9 @@ class MainActivity : AppCompatActivity() {
      */
     internal fun checkClipboardForSharedVideo() {
         if (!activityVisible || !shareUiResumed || !hasWindowFocus() || isFinishing || isDestroyed) return
-        if (pendingSharedVideo != null || clipboardPrompt?.isShowing == true || collectorSheetDialog?.isShowing == true) return
+        if (pendingSharedVideo != null || pendingSharedFiles.isNotEmpty() || sharedUploadDialog?.isShowing == true ||
+            clipboardPrompt?.isShowing == true || collectorSheetDialog?.isShowing == true
+        ) return
         if (videoPage != null || videoLoading != null) return
         val clipboard = getSystemService(android.content.ClipboardManager::class.java) ?: return
         val text = runCatching {
@@ -861,10 +913,53 @@ class MainActivity : AppCompatActivity() {
         openPendingSharedVideo()
     }
 
+    private fun hasSharedFilePermission(uri: Uri): Boolean =
+        uri.scheme == android.content.ContentResolver.SCHEME_CONTENT &&
+            !uri.authority.orEmpty().substringAfter('@').startsWith(packageName) &&
+            checkUriPermission(uri, android.os.Process.myPid(), android.os.Process.myUid(),
+                Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED
+
+    private fun clearSharedFileDraft() {
+        val dialog = sharedUploadDialog
+        sharedUploadDialog = null
+        pendingSharedFiles = emptyList()
+        sharedUploadTarget = null
+        dialog?.dismiss()
+    }
+
     private fun openPendingSharedVideo(waitForAccount: Boolean = true) {
-        val url = pendingSharedVideo ?: return
         if (!shareUiResumed || isFinishing || isDestroyed) return
         shell.removeCallbacks(shareAccountTimeout)
+        if (pendingSharedFiles.isNotEmpty()) {
+            if (sharedUploadDialog?.isShowing == true) return
+            if (waitForAccount && (!shareAccountChecked || checkingAccount) &&
+                !hasActiveSession(SourceProvider.BAIDU) &&
+                (sharedUploadTarget?.provider == SourceProvider.BAIDU || !hasActiveSession(SourceProvider.QUARK))
+            ) {
+                shell.postDelayed(shareAccountTimeout, 12_000L)
+                return
+            }
+            val sources = pendingSharedFiles
+            if (!sources.all(::hasSharedFilePermission)) {
+                clearSharedFileDraft()
+                toast("文件读取权限已失效，请重新分享")
+                return
+            }
+            collectorSheetDialog?.dismiss()
+            val dialog = showSharedFileUpload(
+                sources, sharedUploadTarget, canRead = ::hasSharedFilePermission,
+                onTargetChanged = { sharedUploadTarget = it },
+                onDismiss = { closed -> if (sharedUploadDialog === closed) clearSharedFileDraft() },
+                onUpload = { files, target ->
+                    clearSharedFileDraft()
+                    startSharedUpload(files, target)
+                },
+            )
+            sharedUploadDialog = dialog
+            if (dialog == null) clearSharedFileDraft()
+            return
+        }
+        val url = pendingSharedVideo ?: return
         if (url.isNotEmpty() && waitForAccount && (!shareAccountChecked || checkingAccount) &&
             CollectorTargetStore.defaultProvider(SettingsHostAdapter()) == SourceProvider.BAIDU && !hasVerifiedAccount()
         ) {
@@ -935,6 +1030,7 @@ class MainActivity : AppCompatActivity() {
         updateWindowLayout()
         // 侧栏/底栏互换后选中态载体不同（整行高亮 vs 图标胶囊），需按新形态重刷
         updateNav()
+        shell.post { browsePageDialog?.let { sizeBrowsePage(it) } }
         sheetHeights.entries.removeAll { !it.key.isShowing }
         sheetHeights.forEach { (dialog, height) -> dialog.window?.sizeBottomSheet(this, height) }
     }
@@ -1058,6 +1154,7 @@ class MainActivity : AppCompatActivity() {
             native.isGone -> showApp()
             (screen == Screen.DISK || screen == Screen.GROUPS) && selectionMode -> exitSelection()
             screen == Screen.FAVORITES -> closeFavorites()
+            screen == Screen.GROUPS && folders.isEmpty() -> backFromDriveSource()
             folders.isNotEmpty() -> returnToFolder(folders.lastIndex)
             screen != Screen.HOME -> showScreen(Screen.HOME)
             else -> super.onBackPressed()
@@ -1113,6 +1210,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        clearSharedFileDraft()
+        collectorSheetDialog?.dismiss()
         uploadObserver?.let { UploadCenter.removeListener(it) }
         uploadObserver = null
         dismissVideoOpenError()
@@ -1426,6 +1525,7 @@ class MainActivity : AppCompatActivity() {
 
         override fun renderCourseSwitch() = this@MainActivity.renderCourseSwitch()
 
+        override fun showPlayHistory() = this@MainActivity.showPlayHistory()
         override fun historyCount() =
             audioHistory.recentAcrossGroups().size + videoHistory.recentAcrossGroups().size
 
@@ -1801,16 +1901,51 @@ class MainActivity : AppCompatActivity() {
         uploadLauncher.launch(arrayOf("*/*"))
     }
 
-    private fun startUpload(sources: List<Uri>, target: UploadTarget) {
-        showUploadSnackbar(sources.size)
-        UploadCenter.enqueue(this, sources, target.dir, target.folderId, target.provider, target.accountId)
-        // 前台服务只负责保活与通知；权限弹窗顺带申请，拒绝也不影响上传。
-        try {
-            UploadForegroundService.start(this)
-        } catch (error: IllegalStateException) {
-            UploadCenter.stop(this, "无法启动后台上传，请返回应用后重试")
+    private fun canUploadTo(target: UploadTarget): Boolean =
+        collectorCanUse(target.provider) && runCatching {
+            collectorAccount(target.provider)
+        }.getOrNull() == target.accountId
+
+    private fun startSharedUpload(sources: List<Uri>, target: UploadTarget) {
+        if (!canUploadTo(target)) {
+            toast("网盘账号已变更，请重新选择上传位置")
             return
         }
+        val app = applicationContext
+        val activity = WeakReference(this)
+        val count = sources.size
+        toast("正在准备 ${sources.size} 个分享文件…")
+        UploadCenter.prepareSharedUpload(app, sources, target.dir, target.folderId, target.provider, target.accountId) { result ->
+            val visible = activity.get()?.takeIf { it.shareUiResumed && !it.isFinishing && !it.isDestroyed }
+            val message = when (result.getOrNull()) {
+                true -> {
+                    visible?.onUploadsQueued(count)
+                    return@prepareSharedUpload
+                }
+                false -> "分享文件已保存，请在传输页重试上传"
+                null -> "无法准备分享文件，请检查文件权限和可用空间后重新分享"
+            }
+            android.widget.Toast.makeText(app, message, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun startUpload(sources: List<Uri>, target: UploadTarget) {
+        if (!canUploadTo(target)) {
+            toast("网盘账号已变更，请重新选择上传位置")
+            return
+        }
+        val ids = try {
+            UploadCenter.enqueue(this, sources, target.dir, target.folderId, target.provider, target.accountId)
+        } catch (_: Exception) {
+            toast("无法加入上传队列，请重新选择文件")
+            return
+        }
+        if (UploadCenter.startQueued(this, ids)) onUploadsQueued(ids.size)
+        else toast("无法启动后台上传，请在传输页重试")
+    }
+
+    private fun onUploadsQueued(count: Int) {
+        showUploadSnackbar(count)
         val needsNotificationPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
@@ -1825,6 +1960,7 @@ class MainActivity : AppCompatActivity() {
      */
     private fun showUploadSnackbar(count: Int) {
         Snackbar.make(shell, "已加入上传队列（$count 个文件）", Snackbar.LENGTH_LONG)
+            .setAnchorView(findViewById(R.id.tabBar))
             .setAction("查看进度") { openDownloads(showUploads = true) }
             .show()
         if (uploadObserver != null) return
@@ -2001,6 +2137,8 @@ class MainActivity : AppCompatActivity() {
         const val STATE_FOLDERS = "folder_trail"
         private const val STATE_UPLOAD_TARGET = "upload_target"
         private const val STATE_SHARED_VIDEO = "shared_video"
+        private const val STATE_SHARED_FILES = "shared_files"
+        private const val STATE_SHARED_UPLOAD_TARGET = "shared_upload_target"
         /** 「待确认删除」登记的有效期：超过后以服务端列表为准，避免文件被永久隐藏。 */
         const val PENDING_DELETE_TTL_MS = 30_000L
     }

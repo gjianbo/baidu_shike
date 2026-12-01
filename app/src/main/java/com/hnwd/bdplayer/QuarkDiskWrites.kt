@@ -77,6 +77,17 @@ internal class QuarkDiskWrites(private val host: DiskMutationHost) {
         }
     }
 
+    fun promptRename(entry: PanEntry) {
+        host.promptDiskName("重命名", "保存", entry.name) { name ->
+            submit("重命名", { drive ->
+                drive.rename(entry.fileId, name)
+                null
+            }) {
+                afterMutation("已重命名")
+            }
+        }
+    }
+
     // ===================== 分享 =====================
 
     fun promptShare(entries: List<PanEntry>) {
@@ -120,7 +131,7 @@ internal class QuarkDiskWrites(private val host: DiskMutationHost) {
 
     /**
      * 提交一笔夸克写操作。work 运行在 [AppIo] 后台线程，onSuccess 回到主线程。
-     * share 会把原始响应透传出来；删除 / 移动返回 null（成功与否只看是否抛异常）。
+     * 分享透传原始响应，其余操作返回 null，失败时抛异常。
      */
     private fun submit(
         op: String,

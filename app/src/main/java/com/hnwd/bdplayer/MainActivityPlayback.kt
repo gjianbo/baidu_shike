@@ -179,7 +179,7 @@ internal fun MainActivity.resolveAudio(
     val pending = pendingAudioRequest
     val hasSession = hasActiveSession(entry.provider)
     if (pending != null && pending.route == route && sameEntry(pending.entry, entry) &&
-        (pending.cachedHome?.isCurrent(AccountScope.current, gid, audioPlayToken)
+        (pending.cachedHome?.isCurrent(AccountScope.current, homeMonitorId, audioPlayToken)
             ?: (hasSession && audioPlayToken?.let(AudioPlayRequestGate::isCurrent) == true))
     ) {
         if (openPlayer) pending.openPlayer = true
@@ -192,7 +192,7 @@ internal fun MainActivity.resolveAudio(
         route == PlaybackRoute.AUDIO && entry.provider == SourceProvider.BAIDU &&
         account.isNotEmpty() && isHomeRoot() && homeDisplayedEntries.any { sameEntry(it, entry) }
     ) {
-        val cachedHome = CachedHomeAudio(account, gid)
+        val cachedHome = CachedHomeAudio(account, homeMonitorId)
         beginAudioRequest(PendingAudioRequest(entry, route, openPlayer, cachedHome))
         updateAudioRequestMessage(if (waitingForAccount) "正在确认网盘账号…" else "正在连接播放器…")
         continueCachedHomeAudio()
@@ -284,7 +284,7 @@ private fun MainActivity.beginAudioRequest(request: PendingAudioRequest): Long {
 internal fun MainActivity.continueCachedHomeAudio() {
     val request = pendingAudioRequest ?: return
     val cachedHome = request.cachedHome ?: return
-    if (!isHomeRoot() || !cachedHome.isCurrent(AccountScope.current, gid, audioPlayToken)) {
+    if (!isHomeRoot() || !cachedHome.isCurrent(AccountScope.current, homeMonitorId, audioPlayToken)) {
         pendingQueue = null
         cancelPendingAudioRequest()
         return
@@ -300,14 +300,18 @@ internal fun MainActivity.continueCachedHomeAudio() {
 }
 
 
-internal fun MainActivity.resolveQuarkPlayback(entry: PanEntry, onResult: (Result<QuarkPlayback>) -> Unit) {
+internal fun MainActivity.resolveQuarkPlayback(
+    entry: PanEntry,
+    quality: VideoQuality = VideoQualityStore.get(this),
+    onResult: (Result<QuarkPlayback>) -> Unit,
+) {
     val account = AccountScope.current
     val session = QuarkPersonalDrive.openSession(WebSettings.getDefaultUserAgent(this))
     AppIo.execute {
         val result = runCatching {
             val drive = session ?: throw QuarkLoginRequired()
             val file = QuarkFile(entry.fileId, entry.name, false, entry.size.toLongOrNull() ?: 0)
-            drive.playback(file, video = PanApi.kindOf(entry) == MediaKind.VIDEO)
+            drive.playback(file, video = PanApi.kindOf(entry) == MediaKind.VIDEO, quality = quality)
         }
         runOnUiThread {
             if (!isDestroyed && !isFinishing && account == AccountScope.current) onResult(result)
@@ -1350,7 +1354,7 @@ internal fun MainActivity.startVideo(
         openStream(source, onSourceError = invalidateLink)
     }
     if (quark) {
-        resolveQuarkPlayback(entry) { result ->
+        resolveQuarkPlayback(entry, quality) { result ->
             openStream(result.mapCatching { it.mediaSource(this, mediaItem(it.uri)) })
         }
         return

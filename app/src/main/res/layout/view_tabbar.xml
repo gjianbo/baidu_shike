@@ -38,7 +38,7 @@
             android:layout_weight="1" />
 
         <include
-            android:id="@+id/navGroups"
+            android:id="@+id/navFavorites"
             layout="@layout/view_tab_item"
             android:layout_width="0dp"
             android:layout_height="wrap_content"

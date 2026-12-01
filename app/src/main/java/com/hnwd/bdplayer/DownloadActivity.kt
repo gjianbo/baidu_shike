@@ -14,8 +14,11 @@ import android.view.Gravity
 import android.view.View
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.PopupMenu
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -26,6 +29,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.content.res.ResourcesCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.updateLayoutParams
 import java.text.SimpleDateFormat
@@ -44,9 +48,9 @@ class DownloadActivity : AppCompatActivity() {
     private lateinit var activeList: LinearLayout
     private lateinit var taskList: LinearLayout
     private lateinit var storageHint: TextView
-    private lateinit var tabDownloads: TextView
-    private lateinit var tabUploads: TextView
-    private lateinit var tabCollector: TextView
+    private lateinit var tabDownloads: LinearLayout
+    private lateinit var tabUploads: LinearLayout
+    private lateinit var tabCollector: LinearLayout
     private lateinit var historyFilterButton: TextView
     private lateinit var btnSelect: TextView
     private lateinit var btnClear: TextView
@@ -194,30 +198,54 @@ class DownloadActivity : AppCompatActivity() {
         updateTransferLayout()
     }
 
+    /**
+     * 宽屏（平板横屏 / 大屏）下所有内容限制在 content_max_width 内居中，
+     * 页签固定宽度靠左排，和原型一致；窄屏则页签三等分铺满。
+     */
     private fun updateTransferLayout() {
         val wide = hasWideWindow
         val pagePad = if (wide) resources.getDimensionPixelSize(R.dimen.page_pad) else dp(16)
+        val maxWidth = minOf(
+            resources.getDimensionPixelSize(R.dimen.content_max_width),
+            dp(resources.configuration.screenWidthDp) - pagePad * 2,
+        )
         transferHeader.setPaddingRelative(
             if (wide) pagePad - dp(4) else dp(12), transferHeader.paddingTop, pagePad, transferHeader.paddingBottom,
         )
+        // 页签行：窄屏铺满；宽屏用与列表相同的可用宽度，保证和下面的内容左右对齐。
+        // 页签行比内容多留 16dp 内边距，使页签左边缘与下方卡片对齐。
         transferTabs.updateLayoutParams<LinearLayout.LayoutParams> {
+            width = if (wide) maxWidth + dp(32) else MATCH_PARENT
             marginStart = pagePad
             marginEnd = pagePad
+            gravity = Gravity.CENTER_HORIZONTAL
         }
+        val content = findViewById<LinearLayout>(R.id.transferContent)
+        content.updateLayoutParams<FrameLayout.LayoutParams> {
+            width = if (wide) maxWidth else MATCH_PARENT
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        content.setPaddingRelative(dp(16), content.paddingTop, dp(16), content.paddingBottom)
         selectBar.updateLayoutParams<LinearLayout.LayoutParams> {
-            marginStart = if (wide) pagePad else dp(14)
+            width = if (wide) maxWidth else MATCH_PARENT
+            gravity = Gravity.CENTER_HORIZONTAL
+            marginStart = if (wide) 0 else dp(14)
             marginEnd = marginStart
         }
-        val content = findViewById<View>(R.id.transferContent)
-        content.setPaddingRelative(pagePad, content.paddingTop, pagePad, content.paddingBottom)
+        storageHint.updateLayoutParams<LinearLayout.LayoutParams> {
+            width = if (wide) maxWidth else MATCH_PARENT
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
         val selectionHeader = findViewById<View>(R.id.fileSelectionBar)
         val selectionPad = if (wide) pagePad - dp(8) else dp(8)
         selectionHeader.setPaddingRelative(selectionPad, selectionHeader.paddingTop, selectionPad, selectionHeader.paddingBottom)
-        for (tab in listOf(tabDownloads, tabUploads, tabCollector)) {
+        for ((tab, stretch) in listOf(tabDownloads to 1f, tabUploads to 1f, tabCollector to 1.24f)) {
             tab.updateLayoutParams<LinearLayout.LayoutParams> {
-                width = if (wide) dp(104) else 0
-                weight = if (wide) 0f else 1f
+                width = if (wide) WRAP_CONTENT else 0
+                height = dp(40)
+                weight = if (wide) 0f else stretch
             }
+            tab.setPaddingRelative(if (wide) dp(12) else dp(6), 0, if (wide) dp(14) else dp(6), 0)
         }
         findViewById<View>(R.id.transferTabsSpacer).visibility = if (wide) View.VISIBLE else View.GONE
     }
@@ -448,20 +476,19 @@ class DownloadActivity : AppCompatActivity() {
     }
 
     private fun paintTabs() {
-        val downloadTab = !showingUploads && !showingCollector
-        val uploadTab = showingUploads
-        val collectorTab = showingCollector
-        tabDownloads.isSelected = downloadTab
-        tabUploads.isSelected = uploadTab
-        tabCollector.isSelected = collectorTab
-        tabDownloads.setBackgroundResource(if (downloadTab) R.drawable.bg_chip_on else R.drawable.bg_chip)
-        tabDownloads.setTextColor(color(if (downloadTab) R.color.accentInk else R.color.ink3))
-        tabUploads.setBackgroundResource(if (uploadTab) R.drawable.bg_chip_on else R.drawable.bg_chip)
-        tabUploads.setTextColor(color(if (uploadTab) R.color.accentInk else R.color.ink3))
-        tabCollector.setBackgroundResource(if (collectorTab) R.drawable.bg_chip_on else R.drawable.bg_chip)
-        tabCollector.setTextColor(color(if (collectorTab) R.color.accentInk else R.color.ink3))
+        paintTab(tabDownloads, R.id.tabDownloadsIcon, R.id.tabDownloadsLabel, !showingUploads && !showingCollector)
+        paintTab(tabUploads, R.id.tabUploadsIcon, R.id.tabUploadsLabel, showingUploads)
+        paintTab(tabCollector, R.id.tabCollectorIcon, R.id.tabCollectorLabel, showingCollector)
         historyFilterButton.text = TransferFilter.title(historyFilter)
         historyFilterButton.visibility = if (showingCollector) View.GONE else View.VISIBLE
+    }
+
+    /** 选中态沿用首页导航的 navPill 底色；图标随文字一起着色，未选中用 ink3。 */
+    private fun paintTab(tab: LinearLayout, iconId: Int, labelId: Int, selected: Boolean) {
+        tab.isSelected = selected
+        val ink = color(if (selected) R.color.accentInk else R.color.ink3)
+        tab.findViewById<TextView>(labelId).setTextColor(ink)
+        tab.findViewById<ImageView>(iconId).imageTintList = ColorStateList.valueOf(ink)
     }
 
     private fun render(force: Boolean = false) {
@@ -945,19 +972,16 @@ class DownloadActivity : AppCompatActivity() {
     }
 
     private fun retryUploads(ids: List<Long>, selectedCount: Int = ids.size) {
-        val accepted = ids.count { UploadCenter.retry(this, it) }
-        if (accepted == 0) {
+        val accepted = ids.filter { UploadCenter.retry(this, it) }
+        if (accepted.isEmpty()) {
             toast("无法重试该上传，请检查记录或重新选择文件")
             refreshNow()
             return
         }
-        try {
-            UploadForegroundService.start(this)
-            val skipped = selectedCount - accepted
-            if (skipped > 0) toast("已重试 $accepted 条，另有 $skipped 条无法重试")
-        } catch (error: IllegalStateException) {
-            UploadCenter.stop(this, "无法启动后台上传，请返回应用后重试")
-        }
+        if (UploadCenter.startQueued(this, accepted)) {
+            val skipped = selectedCount - accepted.size
+            if (skipped > 0) toast("已重试 ${accepted.size} 条，另有 $skipped 条无法重试")
+        } else toast("无法启动后台上传，请稍后重试")
         exitSelection()
         findViewById<View>(R.id.downloadScroll).scrollTo(0, 0)
     }
@@ -1160,7 +1184,7 @@ class DownloadActivity : AppCompatActivity() {
             if (UploadRecordLogic.canRetry(record)) {
                 row.addView(action("重试") { retryUploads(listOf(record.id)) })
             } else {
-                row.addView(tag(if (record.state == UploadRecordState.SUCCESS) "已上传" else "失败"))
+                row.addView(tag(if (record.state == UploadRecordState.SUCCESS) "已上传" else "失败", record.state == UploadRecordState.FAILED))
             }
         }
         taskList.addView(row)
@@ -1211,7 +1235,7 @@ class DownloadActivity : AppCompatActivity() {
             if (task.message.endsWith(" · $COLLECTOR_LOCAL_COPY_FAILED")) {
                 main.addView(meta(COLLECTOR_LOCAL_COPY_FAILED, R.color.danger))
             }
-            row.addView(action("查看上传") { switchTab(TAB_UPLOADS) })
+            row.addView(action("查看上传", primary = false) { switchTab(TAB_UPLOADS) })
         } else {
             val needsLogin = task.message.contains(ExtensionDownload.LOGIN_MESSAGE) &&
                 ExtensionDownload.available(this, task.platform)
@@ -1301,10 +1325,13 @@ class DownloadActivity : AppCompatActivity() {
         refreshNow()
     }
 
-    private fun tag(label: String) = TextView(this).apply {
+    /** 状态标签：与行尾按钮同尺寸，但是「结果」而非「操作」，所以用灰色且不可点。 */
+    private fun tag(label: String, failed: Boolean = false) = TextView(this).apply {
         text = label
-        textSize = 10.5f
-        setTextColor(color(R.color.ink3))
+        textSize = 11f
+        setTypeface(null, Typeface.BOLD)
+        setTextColor(color(if (failed) R.color.danger else R.color.ink3))
+        setBackgroundResource(R.drawable.bg_chip)
         setPadding(dp(10), dp(6), dp(10), dp(6))
         layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -1371,7 +1398,8 @@ class DownloadActivity : AppCompatActivity() {
             max = 100
             isIndeterminate = indeterminate
             progress = percent.coerceIn(0, 100)
-            progressTintList = ColorStateList.valueOf(color(R.color.accent))
+            // 系统默认横向进度条是直角的，这里换成圆角轨道 + 强调色进度。
+            setProgressDrawable(ResourcesCompat.getDrawable(resources, R.drawable.progress_round, null))
             minimumHeight = 0
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(4))
                 .apply { topMargin = dp(9); bottomMargin = dp(6) }
@@ -1407,12 +1435,13 @@ class DownloadActivity : AppCompatActivity() {
         layoutParams = LinearLayout.LayoutParams(dp(38), dp(38))
     }
 
-    private fun action(label: String, onClick: () -> Unit) = TextView(this).apply {
+    /** primary=false 用于只做页面跳转的次级按钮（如「查看上传」），描边灰字，与真正触发任务的按钮区分。 */
+    private fun action(label: String, primary: Boolean = true, onClick: () -> Unit) = TextView(this).apply {
         text = label
         textSize = 11f
         setTypeface(null, Typeface.BOLD)
-        setTextColor(color(R.color.accentInk))
-        setBackgroundResource(R.drawable.bg_chip)
+        setTextColor(color(if (primary) R.color.accentInk else R.color.ink2))
+        setBackgroundResource(if (primary) R.drawable.bg_chip else R.drawable.bg_outline_button)
         setPadding(dp(10), dp(6), dp(10), dp(6))
         isClickable = true
         isFocusable = true

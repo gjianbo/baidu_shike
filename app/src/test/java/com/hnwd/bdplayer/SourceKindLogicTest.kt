@@ -23,14 +23,12 @@ class SourceKindLogicTest {
         PanEntry("", "", "", id, path.substringAfterLast('/'), path, "0", directory, EntryOrigin.DISK)
 
     @Test
-    fun `首页缓存 key 群组走 recent 其余走 roots`() {
-        // 收口前：isContactSource=true → roots，false → recent
-        assertEquals("recent:$group", homeSourceKeyOf(group, SourceKind.GROUP))
-        assertEquals("roots:$contact", homeSourceKeyOf(contact, SourceKind.CONTACT))
-        assertEquals("recent:$directory", homeSourceKeyOf(directory, SourceKind.DIRECTORY))
-        assertEquals("recent:$group", homeSourceKeyOf(group, sourceKindOf(group)))
-        assertEquals("roots:$contact", homeSourceKeyOf(contact, sourceKindOf(contact)))
-        assertEquals("recent:$directory", homeSourceKeyOf(directory, sourceKindOf(directory)))
+    fun `首页独立记住监控目录且切换浏览来源不会覆盖`() {
+        val baidu = src(directory)
+        val quark = src("quark:abcd1234", SourceProvider.QUARK)
+        val monitors = listOf(baidu, quark)
+        assertEquals(quark, pickHomeMonitor(monitors, quark.id, baidu.id) { true })
+        assertEquals(quark, pickHomeMonitor(monitors, quark.id, group) { it == SourceProvider.BAIDU })
     }
 
     @Test
@@ -51,10 +49,20 @@ class SourceKindLogicTest {
     }
 
     @Test
-    fun `首页后台检查只对群组开启`() {
-        assertTrue(shouldCheckHomeInBackground(SourceKind.GROUP))
-        assertFalse(shouldCheckHomeInBackground(SourceKind.CONTACT))
-        assertFalse(shouldCheckHomeInBackground(SourceKind.DIRECTORY))
+    fun `首页监控目录可以选群组`() {
+        val monitors = listOf(src(group), src(directory))
+        assertEquals(src(group), pickHomeMonitor(monitors, group, directory) { true })
+        assertEquals(src(directory), pickHomeMonitor(monitors, "", directory) { true })
+    }
+
+    @Test
+    fun `首页监控目录失效时优先选可访问目录`() {
+        val baidu = src(directory)
+        val quark = src("quark:abcd1234", SourceProvider.QUARK)
+        val monitors = listOf(baidu, quark)
+        assertEquals(quark, pickHomeMonitor(monitors, "removed", baidu.id) { it == SourceProvider.QUARK })
+        assertEquals(baidu, pickHomeMonitor(monitors, "", contact) { false })
+        assertEquals(null, pickHomeMonitor(emptyList(), baidu.id, contact) { true })
     }
 
     @Test
@@ -62,7 +70,7 @@ class SourceKindLogicTest {
         assertEquals("百度 · 群组", sourceMetaOf(src(group)))
         assertEquals("百度 · 联系人", sourceMetaOf(src(contact)))
         assertEquals("百度 · 网盘目录", sourceMetaOf(src(directory)))
-        assertEquals("夸克 · 监控目录", sourceMetaOf(src("quark:abcd1234", SourceProvider.QUARK)))
+        assertEquals("夸克 · 网盘目录", sourceMetaOf(src("quark:abcd1234", SourceProvider.QUARK)))
         // 判据只看 id：冗余 kind 字段缺失 / 给错都不影响
         assertEquals("百度 · 联系人", sourceMetaOf(ShareSource("baidu:contact-999", "x")))
         assertEquals("百度 · 网盘目录", sourceMetaOf(ShareSource(directory, "x", kind = SourceKind.GROUP)))

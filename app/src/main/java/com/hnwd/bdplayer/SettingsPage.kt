@@ -24,6 +24,7 @@ internal interface SettingsHost : CollectorPreferencesHost {
     fun addPage(page: View)
     fun inflateDriveRow(): View
     fun renderCourseSwitch()
+    fun showPlayHistory()
     fun historyCount(): Int
     fun themeLabel(): String
     fun showThemeDialog()
@@ -78,6 +79,7 @@ internal class SettingsPage(private val host: SettingsHost) {
         page.findViewById<View>(R.id.setAddLoginRow).setOnClickListener { openAddLoginSheet() }
         page.findViewById<TextView>(R.id.setClearValue).text =
             host.historyCount().let { "$it 条" }
+        page.findViewById<View>(R.id.setPlayHistoryRow).setOnClickListener { host.showPlayHistory() }
         page.findViewById<View>(R.id.setClearRow).setOnClickListener { host.confirmClearHistory() }
         page.findViewById<TextView>(R.id.setThemeValue).text = host.themeLabel()
         page.findViewById<View>(R.id.setThemeRow).setOnClickListener { host.showThemeDialog() }

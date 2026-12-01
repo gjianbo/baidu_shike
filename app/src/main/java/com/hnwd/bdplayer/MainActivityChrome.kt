@@ -4,6 +4,7 @@ import android.app.Dialog
 import android.graphics.Color
 import android.graphics.Typeface
 import androidx.core.graphics.drawable.toDrawable
+import androidx.core.view.isVisible
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
@@ -29,6 +30,13 @@ internal fun MainActivity.restoreNavigationState(state: Bundle?) {
     val restored = runCatching { Screen.valueOf(state.getString(MainActivity.STATE_SCREEN).orEmpty()) }.getOrNull()
         ?: return
     screen = restored
+    addressBookOpen = restored == Screen.GROUPS && state.getBoolean("address_book_open")
+    favoritesOriginAddressBook = state.getBoolean("favorites_origin_address_book")
+    favoriteFolderOpen = state.getBoolean("favorite_folder_open")
+    homeSourceLibraryOpen = restored == Screen.GROUPS && state.getBoolean("home_source_library_open")
+    favoritesScrollY = state.getInt("favorites_scroll")
+    favoriteTab = runCatching { FavoriteTab.valueOf(state.getString("favorite_tab").orEmpty()) }
+        .getOrDefault(FavoriteTab.DIRECTORY)
     recent = restored == Screen.HOME
     mediaFilter = runCatching { MediaFilter.valueOf(state.getString(MainActivity.STATE_FILTER).orEmpty()) }
         .getOrDefault(MediaFilter.ALL)
@@ -39,7 +47,7 @@ internal fun MainActivity.restoreNavigationState(state: Bundle?) {
     folders.clear()
     if (restored == Screen.DISK || restored == Screen.GROUPS || restored == Screen.HOME) {
         val trail = decodeEntries(state.getString(MainActivity.STATE_FOLDERS))
-        if (restored == Screen.DISK || sourceFolderTrailMatches(gid, trail)) folders.addAll(trail)
+        if (restored == Screen.DISK || sourceFolderTrailMatches(browseSourceId, trail)) folders.addAll(trail)
     }
 }
 
@@ -56,6 +64,9 @@ internal fun MainActivity.showScreen(target: Screen) {
         tabScroll[screen] = contentScroll.scrollY
     }
     screen = target
+    favoriteFolderOpen = false
+    homeSourceLibraryOpen = false
+    if (target != Screen.GROUPS) addressBookOpen = false
     recent = target == Screen.HOME
     transferredOnly = false
     folders.clear()
@@ -72,21 +83,20 @@ internal fun MainActivity.showScreen(target: Screen) {
 
 
 internal fun MainActivity.openFavorites() {
-    if (!hasVerifiedAccount()) {
-        toast("请先登录百度网盘")
-        return
-    }
     if (screen == Screen.FAVORITES) return
     favoritesOrigin = when (screen) {
         Screen.DISK, Screen.GROUPS, Screen.HOME -> screen
         else -> Screen.HOME
     }
+    favoritesOriginAddressBook = addressBookOpen
     showScreen(Screen.FAVORITES)
 }
 
 
 internal fun MainActivity.closeFavorites() {
-    if (screen == Screen.FAVORITES) showScreen(favoritesOrigin)
+    if (screen != Screen.FAVORITES) return
+    if (favoritesOrigin == Screen.GROUPS && favoritesOriginAddressBook) openAddressBook()
+    else showScreen(favoritesOrigin)
 }
 
 
@@ -110,13 +120,13 @@ internal fun MainActivity.showAvailableMediaFilters(kinds: Set<MediaKind>, inclu
 }
 
 
-internal val navScreens = listOf(Screen.HOME, Screen.DISK, Screen.GROUPS, Screen.SETTINGS)
+internal val navScreens = listOf(Screen.HOME, Screen.DISK, Screen.FAVORITES, Screen.SETTINGS)
 
 internal fun MainActivity.updateNav() {
     val screens = navScreens
-    val active = if (screen == Screen.FAVORITES) screens.indexOf(favoritesOrigin) else screens.indexOf(screen)
-    val titles = listOf("首页", "网盘", groupTabLabel(), "设置")
-    val icons = listOf(R.drawable.ic_home, R.drawable.ic_cloud, R.drawable.ic_users, R.drawable.ic_settings)
+    val active = screens.indexOf(if (screen == Screen.GROUPS) Screen.DISK else screen)
+    val titles = listOf("首页", "网盘", "收藏", "设置")
+    val icons = listOf(R.drawable.ic_home, R.drawable.ic_cloud, R.drawable.ic_star, R.drawable.ic_settings)
     navRoots.forEachIndexed { index, root ->
         val on = index == active
         root.isSelected = on
@@ -136,7 +146,11 @@ internal fun MainActivity.updateNav() {
     shell.findViewById<TextView>(R.id.btnQuarkDrive).apply {
         val browsing = screen == Screen.GROUPS
         visibility = if (screen == Screen.DISK || browsing) View.VISIBLE else View.GONE
-        val currentProvider = if (screen == Screen.DISK) diskProvider else providerOfSourceId(gid)
+        val currentProvider = when {
+            screen == Screen.DISK -> diskProvider
+            addressBookOpen -> SourceProvider.BAIDU
+            else -> providerOfSourceId(gid)
+        }
         text = when (currentProvider) {
             SourceProvider.QUARK -> "夸克网盘"
             SourceProvider.BAIDU -> "百度网盘"
@@ -145,65 +159,76 @@ internal fun MainActivity.updateNav() {
         setOnClickListener { chooseProvider() }
     }
     renderSourcePicker()
-    updateFavoritesBadge()
+    // LogoBar 四页常驻：收藏页不再单独隐藏，切 tab 时顶部高度不再跳动。
+    shell.findViewById<View>(R.id.brandRow).visibility = View.VISIBLE
     val browsing = screen == Screen.HOME || screen == Screen.DISK || screen == Screen.GROUPS
+    val inFolder = folders.isNotEmpty()
     // 网盘页与群组页多选时都收起标题/筛选行，让顶部只留 selection bar、底部只留 ActionGrid。
     val gridSelection = selectionMode && (screen == Screen.DISK || screen == Screen.GROUPS)
-    sourceButton.visibility = if (screen == Screen.GROUPS) View.VISIBLE else View.GONE
-    homeGroupChip?.visibility = if (screen == Screen.HOME) View.VISIBLE else View.GONE
-    btnFavorites.visibility = if (screen == Screen.DISK || screen == Screen.GROUPS) View.VISIBLE else View.GONE
-    btnBack.visibility = if (screen == Screen.FAVORITES) View.VISIBLE else View.GONE
+    shell.findViewById<View>(R.id.titleRow).visibility =
+        if (gridSelection) View.GONE else View.VISIBLE
+    sourceButton.visibility = if (screen == Screen.GROUPS && !addressBookOpen && !isBaiduAddressSource(gid)) View.VISIBLE else View.GONE
+    btnBack.visibility = if (screen == Screen.GROUPS || (browsing && folders.isNotEmpty()))
+        View.VISIBLE else View.GONE
+    val sections = shell.findViewById<View>(R.id.driveSections)
+    sections.visibility = if (!selectionMode && sectionsVisible()) View.VISIBLE else View.GONE
+    setSegmentActive(sections.findViewById(R.id.drivePersonal), screen == Screen.DISK)
+    setSegmentActive(sections.findViewById(R.id.driveContacts), screen == Screen.GROUPS)
+    updateHomeColumns()
     appSub.visibility = when {
         gridSelection -> View.GONE
-        screen == Screen.HOME && hasVerifiedAccount() && verifiedAccountName.isNotBlank() -> View.VISIBLE
-        screen == Screen.DISK -> View.VISIBLE
-        browsing && (folders.isNotEmpty() || !hasActiveSession()) -> View.VISIBLE
+        isHomeRoot() -> View.GONE
+        // 路径里已经有层级，不再写「第 N 级目录」。
+        inFolder -> View.GONE
+        screen == Screen.DISK -> View.GONE
+        // 群组的来源类型（群组 / 联系人 / 关注目录）只在根层有意义，进目录后交给路径。
+        screen == Screen.GROUPS -> View.VISIBLE
         else -> View.GONE
     }
-    refreshButton.visibility = if (browsing) View.VISIBLE else View.GONE
-    searchButton.visibility = if (hasActiveSession() &&
-        (screen == Screen.DISK || (screen == Screen.GROUPS && gid.isNotEmpty() &&
-            currentPageProvider() == SourceProvider.BAIDU && sourceKindOf(gid) == SourceKind.GROUP))
-    ) View.VISIBLE else View.GONE
+    // 首页根层也放刷新：它展示的就是某个目录的内容，requestBrowseRefresh() 已支持（走 startHomeCheck）。
+    refreshButton.visibility = if (browsing && !addressBookOpen) View.VISIBLE else View.GONE
+    searchButton.visibility = if (browsing && hasActiveSession(SourceProvider.BAIDU)) View.VISIBLE else View.GONE
     if (fabReady()) {
         val diskManage = screen == Screen.DISK && hasActiveSession() && !selectionMode
         fabAdd.visibility = if (diskManage) View.VISIBLE else View.GONE
         updateFabPosition()
     }
-    title.setTextSize(
-        if (screen == Screen.HOME ||
-            ((screen == Screen.DISK || screen == Screen.GROUPS) && folders.isEmpty())
-        ) 30f else 26f,
-    )
+    // 一级页才用大标题；进目录后标题位置交给路径（crumbsScroll），不再重复一次目录名。
+    title.setTextSize(28f)
+    title.visibility = if (inFolder) View.GONE else View.VISIBLE
     crumbsScroll.visibility =
-        if (browsing && folders.isNotEmpty()) View.VISIBLE else View.GONE
-    sectionRow.visibility = if (browsing && !gridSelection) View.VISIBLE else View.GONE
+        if (browsing && inFolder && !addressBookOpen) View.VISIBLE else View.GONE
+    sectionRow.visibility = if (browsing && !gridSelection && !addressBookOpen) View.VISIBLE else View.GONE
     sectionTitle.text = when (screen) {
-        Screen.HOME -> "群组"
+        Screen.HOME -> if (isHomeRoot()) "当前目录" else "文件"
         Screen.DISK, Screen.GROUPS -> "文件"
         else -> ""
     }
 }
 
 
-internal fun MainActivity.updateFavoritesBadge() {
-    val count = favorites.all().size
-    favBadge.text = count.toString()
-    favBadge.visibility = if (count > 0) View.VISIBLE else View.GONE
+private fun MainActivity.updateHomeColumns() {
+    val root = shell.findViewById<LinearLayout>(R.id.browseColumns)
+    val directory = shell.findViewById<LinearLayout>(R.id.directoryColumn)
+    val home = isHomeRoot()
+    val wide = home && navigationLayout == MainNavigationLayout.SIDEBAR
+    root.orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+    historyPanel.visibility = if (home) View.VISIBLE else View.GONE
+    historyPanel.layoutParams = LinearLayout.LayoutParams(if (wide) 0 else -1, -2, if (wide) 2f else 0f)
+    directory.layoutParams = LinearLayout.LayoutParams(if (wide) 0 else -1, -2, if (wide) 3f else 0f)
 }
-
 
 internal fun MainActivity.renderCrumbs() {
     crumbsRow.removeAllViews()
     fun addCrumb(label: String, current: Boolean, action: (() -> Unit)?) {
         crumbsRow.addView(TextView(this).apply {
             text = label
-            textSize = 11.5f
+            // 路径即标题：当前级实色加粗，祖先级淡色可点，不再套胶囊底色。
+            textSize = 17f
             typeface = if (current) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-            setTextColor(color(if (current) R.color.ink else R.color.ink2))
+            setTextColor(color(if (current) R.color.ink else R.color.ink3))
             gravity = Gravity.CENTER
-            setPadding(dp(9), dp(6), dp(9), dp(6))
-            if (current) setBackgroundResource(R.drawable.bg_source_chip)
+            setPadding(0, 0, 0, 0)
             isClickable = action != null
             setOnClickListener { action?.invoke() }
         })
@@ -211,30 +236,41 @@ internal fun MainActivity.renderCrumbs() {
     fun addSeparator() {
         crumbsRow.addView(TextView(this).apply {
             text = "›"
-            textSize = 13f
+            textSize = 15f
             setTextColor(color(R.color.ink3))
-            setPadding(dp(2), 0, dp(2), 0)
+            setPadding(dp(5), 0, dp(5), 0)
         })
     }
     val rootLabel = when (screen) {
         Screen.DISK -> "我的网盘"
-        Screen.HOME -> "群组"
+        Screen.HOME -> "首页"
         Screen.GROUPS -> shareSources().firstOrNull { it.id == gid }?.name ?: "共享文件库"
         else -> "根目录"
     }
-    addCrumb(rootLabel, folders.isEmpty()) {
-        if (folders.isNotEmpty()) returnToFolder(0)
-    }
-    folders.forEachIndexed { index, entry ->
-        addSeparator()
-        addCrumb(entry.name, index == folders.lastIndex) {
-            if (index < folders.lastIndex) {
-                returnToFolder(index + 1)
-            }
+    // 两层以内全展开；更深的把中间层折成「…」，否则一行放不下会把根级挤出屏幕。
+    val labels = listOf(rootLabel) + folders.map { it.name }
+    if (labels.size <= 2) {
+        labels.forEachIndexed { index, name ->
+            if (index > 0) addSeparator()
+            val current = index == labels.lastIndex
+            addCrumb(name, current, if (current) null else ({ returnToFolder(index) }))
         }
+    } else {
+        addCrumb(rootLabel, false) { returnToFolder(0) }
+        addSeparator()
+        addCrumb("…", false) { returnToFolder(0) }
+        addSeparator()
+        addCrumb(labels.last(), true, null)
     }
     crumbsScroll.visibility =
-        if (folders.isNotEmpty()) View.VISIBLE else View.GONE
+        if (folders.isNotEmpty() && !addressBookOpen) View.VISIBLE else View.GONE
+    if (crumbsScroll.isVisible) {
+        // 只有真的放不下才滚到当前级；能放全时保持从根开始，别把起点裁掉。
+        crumbsScroll.post {
+            val scroll = crumbsScroll as? android.widget.HorizontalScrollView ?: return@post
+            if (crumbsRow.width > scroll.width) scroll.fullScroll(View.FOCUS_RIGHT)
+        }
+    }
 }
 
 
@@ -248,6 +284,8 @@ internal fun MainActivity.showChoiceSheet(
     onConfirm: ((List<SheetChoice>) -> Unit)? = null,
     footerActions: List<Pair<String, () -> Unit>> = emptyList(),
     maxSelections: Int? = null,
+    groupLimits: Map<String, Int> = emptyMap(),
+    showVisibility: Boolean = false,
 ) {
     if (choices.isEmpty()) return
     val checked = BooleanArray(choices.size) { choices[it].checked }
@@ -268,14 +306,22 @@ internal fun MainActivity.showChoiceSheet(
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
             val row = convertView ?: layoutInflater.inflate(R.layout.item_choice, parent, false)
             val choice = choices[position]
+            row.findViewById<TextView>(R.id.choiceGroup).apply {
+                text = choice.group
+                visibility = if (choice.group.isNotEmpty() && choices.getOrNull(position - 1)?.group != choice.group)
+                    View.VISIBLE else View.GONE
+            }
             val label = row.findViewById<TextView>(R.id.choiceLabel)
             label.text = choice.title
             label.setTextColor(color(if (checked[position]) R.color.accentInk else R.color.ink))
             val meta = row.findViewById<TextView>(R.id.choiceMeta)
-            if (choice.meta.isEmpty()) {
+            val metadata = if (showVisibility) {
+                if (checked[position]) "在拾课显示" else "从拾课隐藏"
+            } else choice.meta
+            if (metadata.isEmpty()) {
                 meta.visibility = View.GONE
             } else {
-                meta.text = choice.meta
+                meta.text = metadata
                 meta.visibility = View.VISIBLE
             }
             row.findViewById<View>(R.id.choiceCheck).visibility =
@@ -323,7 +369,11 @@ internal fun MainActivity.showChoiceSheet(
         addAction(confirmLabel, true, enabledToConfirm = {
             val withinLimit = maxSelections == null || checked.count { it } <= maxSelections
             if (!withinLimit) toast("最多选择 $maxSelections 项")
-            withinLimit
+            val overGroup = groupLimits.entries.firstOrNull { (group, limit) ->
+                choices.indices.count { checked[it] && choices[it].group == group } > limit
+            }
+            if (overGroup != null) toast("${overGroup.key}最多选择 ${overGroup.value} 项")
+            withinLimit && overGroup == null
         }) {
             onConfirm?.invoke(choices.filterIndexed { index, _ -> checked[index] })
         }
@@ -341,6 +391,13 @@ internal fun MainActivity.showChoiceSheet(
         if (multi) {
             if (!checked[position] && maxSelections != null && checked.count { it } >= maxSelections) {
                 toast("最多选择 $maxSelections 项")
+                return@setOnItemClickListener
+            }
+            val groupLimit = groupLimits[choice.group]
+            if (!checked[position] && groupLimit != null &&
+                choices.indices.count { checked[it] && choices[it].group == choice.group } >= groupLimit
+            ) {
+                toast("${choice.group}最多选择 $groupLimit 项")
                 return@setOnItemClickListener
             }
             checked[position] = !checked[position]
@@ -522,6 +579,14 @@ internal fun MainActivity.sheetMaxHeight(available: Int): Int =
     minOf((available * 0.70f).toInt(), dp(640), available - dp(24)).coerceAtLeast(1)
 
 
+/** 分段控件（我的网盘 / 通讯录）该不该出现；updateNav 与多选态共用同一判据。 */
+internal fun MainActivity.sectionsVisible(): Boolean =
+    folders.isEmpty() && (
+        (screen == Screen.DISK && diskProvider == SourceProvider.BAIDU) ||
+            (screen == Screen.GROUPS && (addressBookOpen || isBaiduAddressSource(gid)))
+        )
+
+
 internal fun MainActivity.renderBatchBar() {
     if (!batchBarReady()) return
     val diskSel = selectionMode && selectionScreen == Screen.DISK
@@ -536,6 +601,9 @@ internal fun MainActivity.renderBatchBar() {
         shell.findViewById<View>(R.id.titleRow).visibility = browseVisibility
         appSub.visibility = browseVisibility
         sectionRow.visibility = if (!gridSel && hasActiveSession()) View.VISIBLE else View.GONE
+        // 多选时顶部只留 selection bar，分段控件一起收起。
+        shell.findViewById<View>(R.id.driveSections).visibility =
+            if (!gridSel && sectionsVisible()) View.VISIBLE else View.GONE
         status.visibility = browseVisibility
     }
     diskSelectionBar.render(gridSel, entries.size, lastRenderedEntries.size)
@@ -558,14 +626,15 @@ internal fun MainActivity.renderBatchBar() {
         batchCount.text = "已选 $count 项"
         sectionTitle.text = "已选 $count 项"
         filterCount.visibility = View.GONE
-        sortButton.visibility = View.GONE
+        btnSortIcon.visibility = View.GONE
+        btnFilterIcon.visibility = View.GONE
         val allStarred = entries.isNotEmpty() && entries.all { favorites.has(it) }
         batchFav.text = if (allStarred) "取消收藏" else "收藏"
         batchAll.text = if (allSelected) "取消全选" else "全选"
     } else {
         filterCount.visibility = View.VISIBLE
         sectionTitle.text = when (screen) {
-            Screen.HOME -> "群组"
+            Screen.HOME -> if (isHomeRoot()) "当前目录" else "文件"
             Screen.DISK, Screen.GROUPS -> "文件"
             else -> ""
         }
@@ -573,7 +642,17 @@ internal fun MainActivity.renderBatchBar() {
 }
 
 
+/** 分段控件（我的网盘/通讯录、目录/文件）：同高、同圆角、选中填色，全应用只有这一套。 */
+internal fun MainActivity.setSegmentActive(tab: TextView, active: Boolean) {
+    tab.isSelected = active
+    tab.setBackgroundResource(if (active) R.drawable.bg_chip_on else R.color.transparent)
+    tab.setTextColor(color(if (active) R.color.accentInk else R.color.ink2))
+    tab.setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
+}
+
+
 internal fun MainActivity.setTabActive(tab: TextView, active: Boolean) {
+    tab.isSelected = active
     tab.setBackgroundResource(if (active) R.drawable.bg_chip_on else R.drawable.bg_chip)
     tab.setTextColor(color(if (active) R.color.accentInk else R.color.ink2))
 }

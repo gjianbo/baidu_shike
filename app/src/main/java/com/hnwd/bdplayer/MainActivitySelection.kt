@@ -18,8 +18,10 @@ internal fun MainActivity.openFolderTrail(group: String, trail: List<PanEntry>) 
     if (screen == Screen.GROUPS && trail.take(folders.size).map(::entryKey) == folders.map(::entryKey) && trail.size > folders.size) {
         rememberFolderPosition()
     }
-    if (screen != Screen.GROUPS) folderPositions.clear()
+    if (screen != Screen.GROUPS) folderPositionsByScreen.remove(Screen.GROUPS)
     screen = Screen.GROUPS
+    addressBookOpen = false
+    homeSourceLibraryOpen = false
     recent = false
     folders.clear()
     folders.addAll(trail)
@@ -37,6 +39,12 @@ internal fun MainActivity.rememberFolderPosition() {
 
 internal fun MainActivity.returnToFolder(depth: Int) {
     clearSelectionIfActive()
+    if (depth == 0 && favoriteFolderOpen) {
+        folders.clear()
+        tabScroll[Screen.FAVORITES] = favoritesScrollY
+        showScreen(Screen.FAVORITES)
+        return
+    }
     folders.subList(depth, folders.size).clear()
     val path = folders.map(::entryKey)
     val position = folderPositions.remove(path)
@@ -122,7 +130,6 @@ internal fun MainActivity.batchFavoriteSelected() {
         favorites.addAll(entries)
         toast("已收藏 ${entries.size} 项")
     }
-    updateFavoritesBadge()
     exitSelection()
 }
 
@@ -159,8 +166,6 @@ internal fun MainActivity.diskSelectionActions(entries: List<PanEntry>): List<Ac
     if (entries.isEmpty()) return@buildList
     val single = entries.singleOrNull()
     val baidu = diskProvider == SourceProvider.BAIDU && entries.all { it.provider == SourceProvider.BAIDU }
-    // 夸克走独立的 QuarkDiskWrites：fid 模型 + 纯 Cookie，没有复制端点（官方未实现），
-    // 只补删除 / 移动 / 分享三项；混合 provider 时两个分支都不进，保持只读操作。
     val quark = diskProvider == SourceProvider.QUARK && entries.all { it.provider == SourceProvider.QUARK }
     if (single != null) {
         val kind = PanApi.kindOf(single)
@@ -195,6 +200,9 @@ internal fun MainActivity.diskSelectionActions(entries: List<PanEntry>): List<Ac
     if (quark) {
         add(ActionGridItem("分享", R.drawable.ic_share) { quarkWrites.promptShare(entries) })
         add(ActionGridItem("移动", R.drawable.ic_folder) { quarkWrites.promptMove(entries) })
+        if (single != null) {
+            add(ActionGridItem("重命名", R.drawable.ic_rename) { quarkWrites.promptRename(single) })
+        }
     }
     val allStarred = entries.all { favorites.has(it) }
     add(ActionGridItem(if (allStarred) "取消收藏" else "收藏", if (allStarred) R.drawable.ic_star_filled else R.drawable.ic_star) {
@@ -300,7 +308,9 @@ internal fun MainActivity.sendSleepTimer(minutes: Int) {
 
 
 /** 按扩展名选择音视频播放、文档预览或交给系统应用。 */
-internal fun MainActivity.openEntry(entry: PanEntry, entries: List<PanEntry>, listKey: String? = null) {
+internal fun MainActivity.openEntry(
+    entry: PanEntry, entries: List<PanEntry>, listKey: String? = null, replay: Boolean = false,
+) {
     if (screen == Screen.FAVORITES && entry.directory) {
         openSourceDirectory(entry)
         return
@@ -321,7 +331,7 @@ internal fun MainActivity.openEntry(entry: PanEntry, entries: List<PanEntry>, li
             contentScroll.scrollTo(0, 0)
             refresh()
         }
-        MediaKind.VIDEO -> startVideo(entry)
+        MediaKind.VIDEO -> startVideo(entry, positionMs = if (replay) 0L else null)
         MediaKind.AUDIO -> resolveAudio(entry)
         MediaKind.PDF -> pdfPreview.open(entry)
         MediaKind.IMAGE -> imagePreview.open(entry, entries)
@@ -350,18 +360,30 @@ internal fun MainActivity.progressMark(entry: PanEntry): Pair<String, Boolean>? 
 
 
 internal fun MainActivity.toggleFavorite(entry: PanEntry): Boolean {
-    if (!hasVerifiedAccount()) return false
+    if (!hasVerifiedAccount()) {
+        toast("请先登录百度网盘")
+        return false
+    }
     val starred = favorites.toggle(entry)
-    updateFavoritesBadge()
     if (screen == Screen.FAVORITES) {
         content.removeAllViews()
         renderFavorites()
-    } else if (screen == Screen.HOME && folders.isEmpty()) {
-        renderHomeSections()
     } else {
         content.findViewWithTag<ImageView>(favoriteTag(entry))?.let { paintFavorite(it, starred) }
     }
-    toast(if (starred) "已加入收藏" else "已取消收藏")
+    if (!starred && screen == Screen.FAVORITES) {
+        val account = AccountScope.current
+        com.google.android.material.snackbar.Snackbar.make(shell, "已取消收藏",
+            com.google.android.material.snackbar.Snackbar.LENGTH_LONG)
+            .setAction("撤销") {
+                if (account == AccountScope.current && hasVerifiedAccount()) {
+                    favorites.addAll(listOf(entry))
+                    if (screen == Screen.FAVORITES) refreshFavoritesPage()
+                    else content.findViewWithTag<ImageView>(favoriteTag(entry))?.let { paintFavorite(it, true) }
+                }
+            }
+            .show()
+    } else toast(if (starred) "已加入收藏" else "已取消收藏")
     return starred
 }
 

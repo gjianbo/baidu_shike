@@ -13,22 +13,15 @@ import org.junit.Test
  */
 class PdfPreviewLogicTest {
 
-    // ---------- 文档体积上限（夸克按原始大小、百度按 Content-Length） ----------
+    // ---------- 文档体积上限与账号限制 ----------
 
     @Test
-    fun `夸克超过 50MB 预拦且提示说明平台限制`() {
-        assertEquals(50L * 1024 * 1024, MAX_QUARK_PDF_BYTES)
+    fun `服务端限制夸克账号下载时提示网页版查看`() {
         assertEquals(
-            "夸克网盘非会员单个文件下载上限约 50MB，请开通会员或到夸克网页版查看。",
-            QUARK_PDF_TOO_LARGE_MESSAGE,
+            "当前夸克网盘账号无法下载此 PDF，可到夸克网页版查看。",
+            pdfFailureMessage(QuarkApiError(23018, "download file size limit")),
         )
-        assertFalse(quarkPdfTooLarge(null))
-        assertFalse(quarkPdfTooLarge(""))
-        assertFalse(quarkPdfTooLarge("abc"))
-        assertFalse(quarkPdfTooLarge("-1"))
-        assertFalse(quarkPdfTooLarge((50L * 1024 * 1024).toString()))
-        assertTrue(quarkPdfTooLarge((50L * 1024 * 1024 + 1).toString()))
-        assertTrue(quarkPdfTooLarge("70675789")) // 实测 67.4MB 触发 23018
+        assertEquals("文档不可用", pdfFailureMessage(QuarkApiError(123, "文档不可用")))
     }
 
     @Test

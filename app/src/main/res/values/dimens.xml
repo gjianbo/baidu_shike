@@ -3,9 +3,13 @@
     <dimen name="page_pad">18dp</dimen>
     <dimen name="radius_md">18dp</dimen>
     <dimen name="radius_pill">100dp</dimen>
-    <dimen name="fmt_size">46dp</dimen>
-    <dimen name="foot_indent">62dp</dimen>
+    <dimen name="fmt_size">40dp</dimen>
+    <dimen name="foot_indent">53dp</dimen>
     <dimen name="content_max_width">760dp</dimen>
+    <dimen name="section_gap">22dp</dimen>
+    <dimen name="row_icon">40dp</dimen>
+    <dimen name="card_pad">14dp</dimen>
+    <dimen name="list_foot_pad">80dp</dimen>
     <dimen name="sheet_max_width">560dp</dimen>
     <dimen name="mini_player_width">300dp</dimen>
     <dimen name="navigation_rail_width">84dp</dimen>
