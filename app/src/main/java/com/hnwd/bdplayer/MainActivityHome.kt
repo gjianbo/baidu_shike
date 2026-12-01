@@ -90,7 +90,8 @@ internal fun MainActivity.registerStarredFolder(entry: PanEntry) {
     }
     val id = qualifySourceId(entry.provider, rawId)
     val sources = shareSources()
-    if (sources.any { it.id == id }) return
+    // 老数据的 id 可能不带 provider 前缀（dir-… vs baidu:dir-…），按 rawId 判重才不会重复登记。
+    if (sources.any { it.provider == entry.provider && rawSourceId(it.id) == rawId }) return
     val directoryCount = sources.count { inferSourceKind(it.id, it.provider) == SourceKind.DIRECTORY }
     val limit = if (entry.provider == SourceProvider.QUARK) QUARK_DIRECTORY_LIMIT else MAX_BAIDU_DIR_SOURCES
     if (directoryCount >= limit) return
@@ -117,6 +118,12 @@ internal fun MainActivity.syncHomeMonitor() {
     val prefs = getSharedPreferences("account_scope", Context.MODE_PRIVATE)
     val key = AccountScope.key("home_monitor_id")
     val saved = prefs.getString(key, "").orEmpty()
+    // 同一目录可能被登记成「dir-…」和「baidu:dir-…」两条，按 provider + rawId 去重，保留后写入的。
+    run {
+        val all = shareSources()
+        val deduped = all.reversed().distinctBy { it.provider to rawSourceId(it.id) }.reversed()
+        if (deduped.size != all.size) saveShareSources(deduped, gid)
+    }
     // 早期版本把夸克目录存成了 dir-<path>，而夸克列目录要 fid，这类来源永远读不出内容，直接清掉。
     shareSources()
         .filter { it.provider == SourceProvider.QUARK && rawSourceId(it.id).startsWith(DIR_SOURCE_PREFIX) }
@@ -606,6 +613,7 @@ private fun MainActivity.showRecentEntryActions(
     entry: PanEntry,
     sourceId: String,
     playback: List<PanEntry>,
+    pool: List<PanEntry>,
 ) {
     val source = shareSources().firstOrNull { it.id == sourceId }
     val starred = favorites.has(entry)
@@ -626,7 +634,7 @@ private fun MainActivity.showRecentEntryActions(
         onSelect = { choice ->
             when (choice.tag) {
                 "open" -> openEntry(entry, playback, currentPlaybackListKey())
-                "jump" -> jumpToEntryFolder(entry, source)
+                "jump" -> jumpToEntryFolder(entry, source, pool)
                 "download" -> downloads.start(listOf(entry))
                 "transfer" -> diskWrites.promptTransfer(listOf(entry))
                 "star" -> {
@@ -643,34 +651,55 @@ private fun MainActivity.showRecentEntryActions(
 /**
  * 跳到条目所在的文件夹。
  *
- * 最近更新本来就是按**当前目录**读的（[applyHomeRecentEntries] 的 fresh 来自当前路径的 root 缓存），
- * 所以同来源时当前 `folders` 栈就是它的所在目录 —— 直接切到浏览页并带上这层栈，
- * 比按 path 反推更准，也不受「群组/夸克条目只存文件名」的限制。
- * 跨来源时才退回按 path 父目录定位，取不到就打开来源根。
+ * 群组 / 夸克的子目录要靠父目录的 fileId 才能列，而条目只带 path —— 所以优先在**最近更新列表里
+ * 找路径最深的祖先目录**（那份列表本身就带 fileId，比如「01.更新中的栏目」），跳进去比回到根近。
+ * 列表里没有这样的祖先时：百度目录来源可以按 path 直接列；其余退回来源根。
+ *
+ * @param pool 最近更新的全部条目（不受当前筛选影响），用来找祖先目录。
  */
-private fun MainActivity.jumpToEntryFolder(entry: PanEntry, source: ShareSource?) {
+private fun MainActivity.jumpToEntryFolder(
+    entry: PanEntry,
+    source: ShareSource?,
+    pool: List<PanEntry>,
+) {
     if (source == null) return
+    val parentPath = entry.path.substringBeforeLast('/', "").trimEnd('/')
+    val ancestor = if (parentPath.isEmpty()) {
+        null
+    } else {
+        pool.filter { candidate ->
+            candidate.directory && candidate.fileId.isNotEmpty() && candidate.path.isNotEmpty() &&
+                parentPath.startsWith(candidate.path.trimEnd('/')) && candidate.path != entry.path
+        }.maxByOrNull { it.path.length }
+    }
+    if (ancestor != null) {
+        openSourceDirectory(ancestor)
+        return
+    }
+    // 百度目录来源列目录只认 path，可以直接定位到父目录。
+    val pathLocatable = source.provider == SourceProvider.BAIDU &&
+        sourceKindOf(source.id) == SourceKind.DIRECTORY
+    if (pathLocatable && parentPath.isNotEmpty() && parentPath != entry.path) {
+        openSourceDirectory(
+            entry.copy(
+                name = parentPath.substringAfterLast('/').ifEmpty { source.name },
+                path = parentPath,
+                directory = true,
+                fileId = "",
+            ),
+        )
+        return
+    }
+    // 兜底：同来源就停在当前目录栈，否则回来源根。
     if (source.id == gid || source.id == homeMonitorId) {
         val target = if (entry.isDisk) Screen.DISK else Screen.GROUPS
         if (entry.isDisk && diskProvider != entry.provider) setDiskProvider(entry.provider)
-        // 先把首页这层目录栈挂到目标页，再走正常的页面切换（它会读回 tabFolders[target]）。
         tabFolders[target] = folders.toList()
         tabScroll[target] = contentScroll.scrollY
         showScreen(target)
         return
     }
-    val parentPath = entry.path.substringBeforeLast('/', "").trimEnd('/')
-    if (parentPath.isEmpty() || parentPath == entry.path) {
-        openFavoriteDirectory(source)
-        return
-    }
-    val folder = entry.copy(
-        name = parentPath.substringAfterLast('/').ifEmpty { source.name },
-        path = parentPath,
-        directory = true,
-        fileId = "",
-    )
-    openSourceDirectory(folder)
+    openFavoriteDirectory(source)
 }
 
 
@@ -736,7 +765,7 @@ private fun MainActivity.showHomeUpdates(key: String, source: String) {
                     cell.setOnLongClickListener {
                         if (!contextCurrent()) return@setOnLongClickListener true
                         dialog.dismiss()
-                        showRecentEntryActions(entry, source, playback)
+                        showRecentEntryActions(entry, source, playback, entries.map { it.first })
                         true
                     }
                     cell.findViewById<View>(R.id.recentDivider).visibility =
