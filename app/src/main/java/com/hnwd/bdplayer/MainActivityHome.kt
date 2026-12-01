@@ -750,6 +750,13 @@ private fun MainActivity.showHomeUpdates(key: String, source: String) {
     val chips = linkedMapOf<MediaFilter, TextView>()
     var rows: List<RecentUpdateRow> = emptyList()
     var playback: List<PanEntry> = emptyList()
+    // getView 会被反复调用（200 条的列表滚动一次就是几百次），这里缓存一份集合，
+    // 逐行只做 in 查找 —— 与 addCourseRows 的做法一致。星标切换后重算（低频）。
+    var favoriteKeys = favorites.all().map(::entryKey).toSet()
+    var favoriteDirs = favoriteDirectorySourceIds()
+    fun isStarredNow(entry: PanEntry): Boolean =
+        entryKey(entry) in favoriteKeys ||
+            entry.favoriteDirectorySourceId()?.let { it in favoriteDirs } == true
     val todayStart = dayStartOf(System.currentTimeMillis())
     val yesterdayStart = dayStartOf(todayStart - 1)
     val dayKey: (Long) -> Long = ::dayStartOf
@@ -781,9 +788,14 @@ private fun MainActivity.showHomeUpdates(key: String, source: String) {
                     cell.findViewById<TextView>(R.id.recentSource).text =
                         "来源 " + recentEntryFolder(entry.path, entry.name)
                     val star = cell.findViewById<ImageView>(R.id.recentStar)
-                    paintFavorite(star, isEntryFavorite(entry))
+                    paintFavorite(star, isStarredNow(entry))
                     star.setOnClickListener {
-                        if (contextCurrent() && hasVerifiedAccount()) paintFavorite(star, toggleFavorite(entry))
+                        if (contextCurrent() && hasVerifiedAccount()) {
+                            val nowStarred = toggleFavorite(entry)
+                            favoriteKeys = favorites.all().map(::entryKey).toSet()
+                            favoriteDirs = favoriteDirectorySourceIds()
+                            paintFavorite(star, nowStarred)
+                        }
                     }
                     cell.setOnLongClickListener {
                         if (!contextCurrent()) return@setOnLongClickListener true

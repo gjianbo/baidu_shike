@@ -30,6 +30,7 @@
     <color name="danger">#BA1A1A</color>
 
     <!-- 组件 -->
+    <color name="launcher_background">#F7F5F2</color>
     <color name="logoBg">#1B1C20</color>
     <color name="logoInk">#FFFFFF</color>
     <color name="navPill">#DFE1FF</color>
