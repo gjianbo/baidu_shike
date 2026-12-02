@@ -797,6 +797,13 @@ private fun MainActivity.showHomeUpdates(key: String, source: String) {
                             paintFavorite(star, nowStarred)
                         }
                     }
+                    // 长按监听会让 cell 变成 longClickable，View.onTouchEvent 返回 true 后
+                    // ListView 收不到事件，onItemClick 就不会触发 —— 所以点击也交给 cell 自己处理。
+                    cell.setOnClickListener {
+                        if (!contextCurrent()) return@setOnClickListener
+                        dialog.dismiss()
+                        openEntry(entry, playback, currentPlaybackListKey())
+                    }
                     cell.setOnLongClickListener {
                         if (!contextCurrent()) return@setOnLongClickListener true
                         dialog.dismiss()
@@ -834,12 +841,7 @@ private fun MainActivity.showHomeUpdates(key: String, source: String) {
         })
     }
 
-    list.setOnItemClickListener { _, _, position, _ ->
-        val row = rows.getOrNull(position) as? RecentUpdateRow.EntryRow ?: return@setOnItemClickListener
-        if (!contextCurrent()) return@setOnItemClickListener
-        dialog.dismiss()
-        openEntry(row.entry, playback, currentPlaybackListKey())
-    }
+    // 点击由 item 自己的 OnClickListener 处理（见 getView），这里不再重复注册。
     readAll.setOnClickListener {
         if (!contextCurrent()) return@setOnClickListener
         val displayed = entries.toSet()
