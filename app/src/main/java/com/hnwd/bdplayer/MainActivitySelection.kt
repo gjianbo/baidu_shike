@@ -314,7 +314,8 @@ internal fun MainActivity.sendSleepTimer(minutes: Int) {
 internal fun MainActivity.openEntry(
     entry: PanEntry, entries: List<PanEntry>, listKey: String? = null, replay: Boolean = false,
 ) {
-    if (screen == Screen.FAVORITES && entry.directory) {
+    // 收藏页靠这一支从星标目录下钻；「最近更新」页里点文件夹同样走这里。
+    if ((screen == Screen.FAVORITES || screen == Screen.RECENT) && entry.directory) {
         openSourceDirectory(entry)
         return
     }
@@ -325,6 +326,14 @@ internal fun MainActivity.openEntry(
     ) {
         startActivity(QuarkDriveActivity.openFile(this, entry))
         return
+    }
+    // 预览类（PDF / 图片 / 文本 / Office）在这里统一点亮解析浮条，
+    // 各 Section 只负责推进进度与收尾；音视频的浮条由各自的取址入口点，避免与已有的
+    // cancelPendingAudioRequest / videoRequestId 互斥逻辑打架。
+    if (kind == MediaKind.PDF || kind == MediaKind.IMAGE ||
+        kind == MediaKind.TEXT || kind == MediaKind.DOCUMENT
+    ) {
+        beginLoad(entry) { cancelPreviewLoad(kind) }
     }
     when (kind) {
         MediaKind.DIRECTORY -> {
@@ -344,6 +353,17 @@ internal fun MainActivity.openEntry(
             .setMessage("此版本暂不支持该类型，只提供目录信息。")
             .setPositiveButton("关闭", null)
             .show()
+    }
+}
+
+
+/** 浮条上的「取消」：按类型交给对应的预览 Section 中止，再收浮条（Section 自己也会收）。 */
+internal fun MainActivity.cancelPreviewLoad(kind: MediaKind) {
+    when (kind) {
+        MediaKind.PDF -> pdfPreview.cancel()
+        MediaKind.IMAGE -> imagePreview.cancel()
+        MediaKind.TEXT, MediaKind.DOCUMENT -> documentPreview.cancel()
+        else -> finishLoad()
     }
 }
 

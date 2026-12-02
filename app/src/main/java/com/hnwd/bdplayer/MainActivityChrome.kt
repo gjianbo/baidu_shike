@@ -30,6 +30,19 @@ internal fun MainActivity.restoreNavigationState(state: Bundle?) {
     val restored = runCatching { Screen.valueOf(state.getString(MainActivity.STATE_SCREEN).orEmpty()) }.getOrNull()
         ?: return
     screen = restored
+    if (restored == Screen.RECENT) {
+        recentSource = state.getString("recent_source").orEmpty()
+        recentAccount = state.getString("recent_account").orEmpty()
+        if (recentSource.isEmpty() || recentAccount != AccountScope.current) {
+            screen = Screen.HOME
+        } else {
+            recentOrigin = if (state.getString("recent_origin") == Screen.GROUPS.name) Screen.GROUPS else Screen.HOME
+            recentOriginHomeLibrary = state.getBoolean("recent_origin_home_library")
+            recentOriginFromFavorites = state.getBoolean("recent_origin_from_favorites")
+            recentFilter = MediaFilter.entries.firstOrNull { it.name == state.getString("recent_filter") }
+                ?: MediaFilter.ALL
+        }
+    }
     addressBookOpen = restored == Screen.GROUPS && state.getBoolean("address_book_open")
     favoritesOriginAddressBook = state.getBoolean("favorites_origin_address_book")
     if (restored == Screen.DISK || restored == Screen.GROUPS) {
@@ -40,7 +53,7 @@ internal fun MainActivity.restoreNavigationState(state: Bundle?) {
     favoritesScrollY = state.getInt("favorites_scroll")
     favoriteTab = runCatching { FavoriteTab.valueOf(state.getString("favorite_tab").orEmpty()) }
         .getOrDefault(FavoriteTab.DIRECTORY)
-    recent = restored == Screen.HOME
+    recent = screen == Screen.HOME
     mediaFilter = runCatching { MediaFilter.valueOf(state.getString(MainActivity.STATE_FILTER).orEmpty()) }
         .getOrDefault(MediaFilter.ALL)
     transferredOnly = state.getBoolean(MainActivity.STATE_TRANSFERRED_ONLY, false)
@@ -66,7 +79,7 @@ internal fun MainActivity.showScreen(target: Screen) {
     if (browsingFavorite && target == Screen.FAVORITES) {
         tabScroll[Screen.FAVORITES] = favoritesScrollY
     }
-    if (screen != Screen.FAVORITES && !browsingFavorite) {
+    if (screen != Screen.FAVORITES && screen != Screen.RECENT && !browsingFavorite) {
         tabFolders[screen] = folders.toList()
         tabScroll[screen] = contentScroll.scrollY
     }
@@ -137,6 +150,8 @@ internal fun MainActivity.updateNav() {
     val active = screens.indexOf(when {
         favoriteFolderRootDepth != null -> Screen.FAVORITES
         screen == Screen.GROUPS -> Screen.DISK
+        screen == Screen.RECENT && recentOriginFromFavorites -> Screen.FAVORITES
+        screen == Screen.RECENT -> if (recentOrigin == Screen.GROUPS) Screen.DISK else Screen.HOME
         else -> screen
     })
     val titles = listOf("首页", "网盘", "收藏", "设置")
@@ -184,8 +199,9 @@ internal fun MainActivity.updateNav() {
     shell.findViewById<View>(R.id.sourceRow).visibility =
         if (gridSelection) View.GONE else View.VISIBLE
     sourceButton.visibility = if (screen == Screen.GROUPS && !addressBookOpen && !isBaiduAddressSource(gid)) View.VISIBLE else View.GONE
-    btnBack.visibility = if (screen == Screen.GROUPS || (browsing && folders.isNotEmpty()))
-        View.VISIBLE else View.GONE
+    btnBack.visibility = if (screen == Screen.RECENT || screen == Screen.GROUPS ||
+        (browsing && folders.isNotEmpty())
+    ) View.VISIBLE else View.GONE
     val sections = shell.findViewById<View>(R.id.driveSections)
     sections.visibility = if (!selectionMode && sectionsVisible()) View.VISIBLE else View.GONE
     setSegmentActive(sections.findViewById(R.id.drivePersonal), screen == Screen.DISK)

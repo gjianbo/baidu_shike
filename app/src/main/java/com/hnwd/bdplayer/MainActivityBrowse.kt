@@ -23,6 +23,15 @@ internal fun MainActivity.refresh(force: Boolean = false, cachedFirst: Boolean =
         homeCheckInFlight = false
     }
     homeRefreshFeedback?.clear()
+    if (screen == Screen.RECENT) {
+        if (recentAccount != AccountScope.current) {
+            closeRecentPage()
+            return
+        }
+        requestId++
+        refreshRecentPage()
+        return
+    }
     if (screen == Screen.FAVORITES) {
         refreshFavoritesPage()
         return
@@ -673,8 +682,8 @@ internal fun MainActivity.invalidateAccount(preserveCachedHomeAudio: Boolean = f
     mediaLinks.dismissAnyCaptcha()
     videoResolver.cancel()
     renewalResolver.cancel()
-    videoLoading?.dismiss()
     videoLoading = null
+    finishLoad()
     dismissVideoOpenError()
 }
 

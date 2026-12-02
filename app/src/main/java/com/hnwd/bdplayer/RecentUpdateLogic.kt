@@ -9,6 +9,20 @@ internal fun directoryUpdates(fresh: List<PanEntry>, previous: Map<String, Long>
     }
 }
 
+/** 保留缓存中的完整列表，补上本次检测到但未写进缓存的条目。 */
+internal fun mergeRecentUpdates(
+    cached: List<PanEntry>,
+    detected: List<Pair<PanEntry, Long>>,
+): List<Pair<PanEntry, Long>> {
+    val detectionTimes = detected.associate { (entry, time) -> entryKey(entry) to time }
+    val known = cached.map { entry ->
+        val modifiedAt = entry.modifiedAt
+        val time = if (modifiedAt in 1 until 10_000_000_000L) modifiedAt * 1_000 else modifiedAt
+        entry to (detectionTimes[entryKey(entry)] ?: time)
+    }
+    return (known + detected).distinctBy { entryKey(it.first) }.sortedByDescending { it.second }
+}
+
 /**
  * 「最近更新」页的行模型与文案。
  *

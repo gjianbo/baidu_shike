@@ -2,9 +2,6 @@ package com.hnwd.bdplayer
 
 import android.app.Activity
 import android.net.Uri
-import android.widget.FrameLayout
-import android.widget.ProgressBar
-import androidx.appcompat.app.AlertDialog
 import java.io.File
 import org.json.JSONObject
 
@@ -32,6 +29,12 @@ internal interface PdfPreviewHost {
     fun verifyAccount()
     fun withBdstoken(onReady: (String) -> Unit, onFailure: () -> Unit)
     fun evaluateJavascript(script: String, onResult: (String?) -> Unit)
+
+    /** 统一「解析中」浮条：下载进度（0,0 表示刚开始、总长未知）。默认空实现，宿主可不接。 */
+    fun reportLoadProgress(done: Long, total: Long) {}
+
+    /** 统一「解析中」浮条：本次打开结束（进下一屏 / 失败 / 取消），收起浮条。 */
+    fun reportLoadDone() {}
     fun openPdfReader(entry: PanEntry, file: File)
 
     fun fetchJson(
@@ -61,15 +64,23 @@ internal class PdfPreviewSection(
     private val activity: Activity get() = host.hostActivity
     private val cache by lazy { PreviewCache.get(activity) }
     private var openId = 0
-    private var loading: AlertDialog? = null
     private val fetcher by lazy { PdfFileFetcher(host.hostActivity) }
 
-    /** 账号失效 / 页面不可见：中止进行中的加载。 */
+    /** 账号失效 / 页面不可见：中止进行中的加载。**不收浮条** —— 收浮条只归用户取消。 */
     fun close() {
         openId++
         fetcher.cancel()
-        loading?.dismiss()
-        loading = null
+    }
+
+    /**
+     * 用户从浮条上按了「取消」。
+     *
+     * 不能直接把收浮条塞进 [close]：`onStop` 也调 close，会把别的链路（音频/视频）
+     * 正在显示的进度一起清掉。
+     */
+    fun cancel() {
+        close()
+        host.reportLoadDone()
     }
 
     /** Activity 销毁：连下载线程一起释放。 */
@@ -81,21 +92,20 @@ internal class PdfPreviewSection(
     fun open(entry: PanEntry) {
         val quark = entry.provider == SourceProvider.QUARK
         if (if (quark) !host.sessionReady(SourceProvider.QUARK) else !host.accountVerified()) {
+            host.reportLoadDone()
             host.setStatus("请确认网盘登录后重试。")
             return
         }
         val id = ++openId
         host.bumpListRequest()
         mediaLinks.dismissCaptcha(RequestLane.LIST)
-        if (loading != null) {
-            fetcher.cancel()
-            loading?.dismiss()
-            loading = null
-        }
+        // 新的一次打开作废上一次仍在跑的下载。
+        fetcher.cancel()
         val account = host.playbackAccount(entry)
         val key = mediaCacheKey(account, entry)
         cache.acquire(PreviewCache.Kind.PDF, "$key.pdf")?.let {
             host.setStatus("")
+            host.reportLoadDone()
             openCachedPdf(entry, it)
             return
         }
@@ -108,6 +118,7 @@ internal class PdfPreviewSection(
             return
         }
         if (!host.isReady()) {
+            host.reportLoadDone()
             host.setStatus("请确认网盘登录后重试。")
             return
         }
@@ -162,6 +173,7 @@ internal class PdfPreviewSection(
             ) { json ->
                 if (!isCurrentPdf(id, viewer)) return@fetchJson
                 if (json.optInt("need_passwd", 0) == 1) {
+                    host.reportLoadDone()
                     host.setStatus("该文档需要密码，当前版本暂不支持。")
                     return@fetchJson
                 }
@@ -192,7 +204,7 @@ internal class PdfPreviewSection(
         fun isCurrent() = isCurrentPdf(id, viewer)
         if (!isCurrent()) return
         val key = mediaCacheKey(viewer, entry)
-        val fail = { if (isCurrent()) host.setStatus("文档打开失败，请重试。") }
+        val fail = { if (isCurrent()) { host.reportLoadDone(); host.setStatus("文档打开失败，请重试。") } }
         fun receive(link: Uri) {
             if (!isCurrent()) return
             addresses.saveLink(key, link)
@@ -225,42 +237,14 @@ internal class PdfPreviewSection(
     ) {
         val quark = entry.provider == SourceProvider.QUARK
         if (!isCurrentPdf(id, account, entry.provider)) return
-        loading?.dismiss()
-        val bar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100
-            // 拿到 Content-Length 之前只转不确定进度；拿到后切成百分比。
-            isIndeterminate = true
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-            )
-        }
-        val dialog = AlertDialog.Builder(activity)
-            .setTitle(entry.name)
-            .setMessage("正在加载文档…")
-            .setView(activity.padded(bar))
-            .setCancelable(false)
-            .setNegativeButton("取消") { _, _ ->
-                openId++
-                fetcher.cancel()
-                loading = null
-                host.setStatus("")
-            }
-            .show()
-        loading = dialog
+        // 进度统一交浮条：不再弹阻塞对话框，用户始终留在原来的列表上。
+        host.reportLoadProgress(0, 0)
         fun paint(progress: PdfProgress) {
-            // 弹窗已被取消/替换时，迟到的进度回调不能再刷新 UI。
-            if (loading !== dialog) return
-            val percent = pdfProgressPercent(progress.bytesDone, progress.bytesTotal)
-            bar.isIndeterminate = percent < 0
-            if (percent >= 0) bar.progress = percent
-            dialog.setMessage(pdfProgressText(progress.bytesDone, progress.bytesTotal))
+            host.reportLoadProgress(progress.bytesDone, progress.bytesTotal)
         }
         fun complete(result: Result<File>) {
-            if (loading === dialog) {
-                dialog.dismiss()
-                loading = null
-            }
+            // 迟到回调（已切号 / 已换文件）：**不要收浮条** —— 浮条此刻属于更新的一次打开，
+            // 收了会把新请求的进度误清。旧请求留的浮条由新请求自己的收尾或账号刷新收敛。
             if (!isCurrentPdf(id, account, entry.provider)) {
                 result.getOrNull()?.let(cache::discard)
                 return
@@ -268,6 +252,8 @@ internal class PdfPreviewSection(
             result.mapCatching { temp ->
                 try {
                     openCachedPdf(entry, cache.publish(PreviewCache.Kind.PDF, "$key.pdf", temp))
+                    host.reportLoadDone()
+                    host.setStatus("")
                 } finally {
                     cache.discard(temp)
                 }
@@ -292,6 +278,7 @@ internal class PdfPreviewSection(
                     PdfRetry.SHOW_ERROR -> Unit
                 }
                 val message = pdfFailureMessage(it)
+                host.reportLoadDone()
                 host.setStatus(message)
                 if (quark) host.say(message)
             }

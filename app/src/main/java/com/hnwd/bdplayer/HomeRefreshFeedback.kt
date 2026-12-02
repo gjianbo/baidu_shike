@@ -24,8 +24,10 @@ internal class HomeRefreshFeedback(activity: MainActivity, private val notice: V
         val swipe = SwipeRefreshLayout(activity).apply {
             addView(scroll, -1, -1)
             setColorSchemeColors(activity.color(R.color.accentInk))
+            // 首页与「最近更新」页都支持下拉刷新；收藏/设置/网盘页不做。
             setOnChildScrollUpCallback { _, _ ->
-                !activity.isHomeRoot() || refreshing || scroll.canScrollVertically(-1)
+                val pageRefreshable = activity.isHomeRoot() || activity.screen == Screen.RECENT
+                !pageRefreshable || refreshing || scroll.canScrollVertically(-1)
             }
             setOnRefreshListener {
                 isRefreshing = false

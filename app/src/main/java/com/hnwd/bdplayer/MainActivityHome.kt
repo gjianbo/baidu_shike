@@ -45,11 +45,19 @@ internal fun MainActivity.openSourceDirectory(entry: PanEntry) {
         tabScroll.remove(Screen.DISK)
     }
     if (!entry.isDisk) {
-        if (shareSources().none { it.id == entry.gid }) {
+        // 匹配已配置来源时按裸 id 比对：夸克来源存的是 `quark:<fid>`，而条目里的 gid 有可能是
+        // 裸 fid（老缓存 / 不同接口），严格比 id 会在这里静默 return —— 页面一动不动，
+        // 用户看到的就是「文件夹点不进去」。
+        val known = shareSources().firstOrNull { it.id == entry.gid }
+            ?: shareSources().firstOrNull { rawSourceId(it.id) == rawSourceId(entry.gid) }
+        if (known == null && entry.gid.isEmpty()) {
             toast("共享来源已移除，请重新关联")
             return
         }
-        if (entry.gid != gid) setActiveGroup(entry.gid)
+        // 认不出来源也继续切：让列表自己报「读取失败 / 请选择来源」，
+        // 总好过点了没反应、连提示都没有。
+        val targetGid = known?.id ?: entry.gid
+        if (targetGid != gid) setActiveGroup(targetGid)
     }
     homeSourceLibraryOpen = false
     if (screen == Screen.FAVORITES) {
@@ -283,6 +291,13 @@ private fun MainActivity.renderHomeMonitorEntries(entries: List<PanEntry>) {
 
 
 internal fun MainActivity.requestBrowseRefresh() {
+    // 「最近更新」页同样只有下拉刷新：入口复用这里的反馈胶囊，不再单独放刷新按钮。
+    if (screen == Screen.RECENT) {
+        val feedback = homeRefreshFeedback
+        if (feedback?.refreshing == true) return
+        refreshRecentUpdates(onDone = feedback?.begin())
+        return
+    }
     if (isHomeRoot()) {
         val feedback = homeRefreshFeedback ?: return
         if (feedback.refreshing || homeMonitorId.isEmpty()) return
@@ -310,16 +325,17 @@ private fun homeRefreshMessage(added: List<PanEntry>?): String {
 }
 
 
-private fun MainActivity.startHomeCheck(onRefresh: ((String?) -> Unit)? = null) {
-    val sourceId = homeMonitorId
-    val cacheKey = "recent:$sourceId"
+internal fun MainActivity.startHomeCheck(
+    onRefresh: ((String?) -> Unit)? = null,
+    sourceId: String = homeMonitorId,
+) {
+    val cacheKey = recentUpdateKey(sourceId)
     val checkToken = ++homeCheckToken
     homeCheckInFlight = true
-    when {
-        providerOfSourceId(sourceId) == SourceProvider.QUARK ||
-            inferSourceKind(sourceId, providerOfSourceId(sourceId)) == SourceKind.DIRECTORY ->
-            startDirectoryHomeCheck(sourceId, cacheKey, checkToken, onRefresh)
-        else -> startGroupHomeCheck(sourceId, cacheKey, checkToken, onRefresh)
+    if (inferSourceKind(sourceId, providerOfSourceId(sourceId)) == SourceKind.DIRECTORY) {
+        startDirectoryHomeCheck(sourceId, cacheKey, checkToken, onRefresh)
+    } else {
+        startGroupHomeCheck(sourceId, cacheKey, checkToken, onRefresh)
     }
 }
 
@@ -425,11 +441,13 @@ private fun MainActivity.startDirectoryHomeCheck(
 
 internal fun MainActivity.failHomeMonitorCheck(cacheKey: String, onRefresh: ((String?) -> Unit)?) {
     homeCheckInFlight = false
-    status.text = HOME_REFRESH_FAILED
-    cacheFailure(cacheKey)
-    if (isHomeRoot() && homeDisplayedEntries.isEmpty()) {
-        content.removeAllViews()
-        content.addView(headAction("重试") { refresh(force = true) })
+    if (isHomeRoot()) {
+        status.text = HOME_REFRESH_FAILED
+        cacheFailure(cacheKey)
+        if (homeDisplayedEntries.isEmpty()) {
+            content.removeAllViews()
+            content.addView(headAction("重试") { refresh(force = true) })
+        }
     }
     onRefresh?.invoke(HOME_REFRESH_FAILED)
 }
@@ -443,6 +461,7 @@ private fun MainActivity.startQuarkHomeCheck(
     onRefresh: ((String?) -> Unit)?,
 ) {
     val request = ++requestId
+    val account = AccountScope.current
     AppIo.execute {
         val result = runCatching {
             val session = QuarkPersonalDrive.openSession() ?: throw QuarkLoginRequired()
@@ -462,7 +481,9 @@ private fun MainActivity.startQuarkHomeCheck(
             pages
         }
         runOnUiThread {
-            if (checkToken != homeCheckToken || request != requestId || isDestroyed || isFinishing) {
+            if (checkToken != homeCheckToken || request != requestId || AccountScope.current != account ||
+                isDestroyed || isFinishing
+            ) {
                 if (checkToken == homeCheckToken) homeCheckInFlight = false
                 onRefresh?.invoke(null)
                 return@runOnUiThread
@@ -502,16 +523,18 @@ internal fun MainActivity.applyHomeRecentEntries(
     onRefresh: ((String?) -> Unit)?,
 ) {
     homeCheckInFlight = false
-    lastHomeCheckAt = System.currentTimeMillis()
     val added = directoryUpdates(fresh, courseCache.readDirectoryVersions(cacheKey))
     courseCache.writeRecentDirectory(cacheKey, fresh)
-    val scrollY = contentScroll.scrollY
-    if (fresh != homeDisplayedEntries) {
-        renderHomeMonitorEntries(fresh)
-        scrollAfterLayout(scrollY)
+    if (isHomeRoot()) {
+        lastHomeCheckAt = System.currentTimeMillis()
+        val scrollY = contentScroll.scrollY
+        if (fresh != homeDisplayedEntries) {
+            renderHomeMonitorEntries(fresh)
+            scrollAfterLayout(scrollY)
+        }
+        cacheNote = "已同步 ${courseCache.syncLabel(cacheKey)}"
+        status.text = if (fresh.isEmpty()) "目录暂无内容" else cacheNote
     }
-    cacheNote = "已同步 ${courseCache.syncLabel(cacheKey)}"
-    status.text = if (fresh.isEmpty()) "目录暂无内容" else cacheNote
     recordHomeUpdates(cacheKey.removePrefix("recent:"), added)
     onRefresh?.invoke(homeRefreshMessage(added))
 }
@@ -530,8 +553,10 @@ internal fun MainActivity.clearHomeUpdatePrompt() {
     shell.findViewById<View>(R.id.homeUpdates).visibility = View.GONE
 }
 
-/** 更新入口对应的来源：首页取关注来源，群组文件库根页取当前群组，其余页面无。 */
-private fun MainActivity.updateSourceId(): String = when {
+/** 更新入口对应的来源：首页取关注来源，最近更新页取该页来源，群组文件库根页取当前群组，其余页面无。 */
+internal fun MainActivity.updateSourceId(): String = when {
+    // 最近更新页自己就是这份数据的宿主，下拉刷新必须认它，否则检测守卫会当成「不在该来源」直接放弃。
+    screen == Screen.RECENT -> recentSource
     isHomeRoot() -> homeMonitorId
     screen == Screen.GROUPS && !addressBookOpen && folders.isEmpty() && sourceKindOf(gid) == SourceKind.GROUP -> gid
     else -> ""
@@ -540,22 +565,23 @@ private fun MainActivity.updateSourceId(): String = when {
 internal fun MainActivity.renderHomeUpdateButton() {
     val source = updateSourceId()
     val banner = shell.findViewById<View>(R.id.homeUpdates)
-    if (source.isEmpty()) {
+    // 「最近更新」已经是独立页，自己就是入口，页面里不再重复一张首页卡片。
+    if (screen == Screen.RECENT || source.isEmpty()) {
         banner.visibility = View.GONE
         return
     }
     val key = AccountScope.key(source)
     val pending = homeUpdates[key].orEmpty()
-    val group = sourceKindOf(source) == SourceKind.GROUP
+    val group = inferSourceKind(source, providerOfSourceId(source)) == SourceKind.GROUP
     // 群组只要存在最近更新内容就给出入口，检测到新条目时再带上计数。
-    val known = if (group) courseCache.readPage("recent:$source", 1)?.entries.orEmpty() else emptyList()
+    val known = if (group) courseCache.readPage(recentUpdateKey(source), 1)?.entries.orEmpty() else emptyList()
     val shift = shareSources().firstOrNull { it.id == source }
     val kindLabel = shift?.let { sourceKindShortLabel(it) } ?: if (group) "群组" else ""
     val state = updateBannerState(pending.size, known.size, group, kindLabel)
     banner.visibility = if (state.visible) View.VISIBLE else View.GONE
     banner.findViewById<TextView>(R.id.updateTitle).text = state.title
     banner.findViewById<TextView>(R.id.updateMeta).text = state.meta
-    banner.setOnClickListener { showHomeUpdates(key, source) }
+    banner.setOnClickListener { openRecentPage(source) }
 }
 
 /**
@@ -565,9 +591,11 @@ internal fun MainActivity.renderHomeUpdateButton() {
 internal fun MainActivity.checkGroupUpdates(
     sourceId: String,
     force: Boolean = false,
+    /** 列表状态行提示；传 "" 表示不写状态行（最近更新页用，进度由刷新胶囊承担）。 */
+    statusHint: String? = null,
     onDone: ((String?) -> Unit)? = null,
 ) {
-    if (sourceId.isEmpty() || sourceKindOf(sourceId) != SourceKind.GROUP) {
+    if (sourceId.isEmpty() || inferSourceKind(sourceId, providerOfSourceId(sourceId)) != SourceKind.GROUP) {
         onDone?.invoke(null)
         return
     }
@@ -589,9 +617,10 @@ internal fun MainActivity.checkGroupUpdates(
     fun finish() {
         if (updateCheckInFlight === request) updateCheckInFlight = null
     }
-    val key = "recent:$sourceId"
+    val key = recentUpdateKey(sourceId)
     load(
         PanApi.recent(sourceId),
+        statusHint = statusHint,
         onCancelled = {
             finish()
             onDone?.invoke(null)
@@ -628,13 +657,14 @@ internal fun MainActivity.checkGroupUpdates(
  * 夸克条目只存文件名，取不到父目录时才回落到来源根。
  * 群组条目多给一个「转存到网盘」，因为它不在任何网盘目录里。
  */
-private fun MainActivity.showRecentEntryActions(
+internal fun MainActivity.showRecentEntryActions(
     entry: PanEntry,
     sourceId: String,
     playback: List<PanEntry>,
     pool: List<PanEntry>,
 ) {
     val source = shareSources().firstOrNull { it.id == sourceId }
+    val account = AccountScope.current
     val starred = isEntryFavorite(entry)
     val choices = buildList {
         add(SheetChoice("打开", meta = if (entry.directory) "进入文件夹" else "", tag = "open"))
@@ -651,15 +681,15 @@ private fun MainActivity.showRecentEntryActions(
         subtitle = recentEntryFolder(entry.path, entry.name),
         choices = choices,
         onSelect = { choice ->
+            if (screen != Screen.RECENT || recentSource != sourceId || AccountScope.current != account) {
+                return@showChoiceSheet
+            }
             when (choice.tag) {
                 "open" -> openEntry(entry, playback, currentPlaybackListKey())
                 "jump" -> jumpToEntryFolder(entry, source, pool)
                 "download" -> downloads.start(listOf(entry))
                 "transfer" -> diskWrites.promptTransfer(listOf(entry))
-                "star" -> {
-                    toggleFavorite(entry)
-                    renderHomeUpdateButton()
-                }
+                "star" -> toggleFavorite(entry)
                 "detail" -> showEntryDetail(entry)
             }
         },
@@ -688,7 +718,8 @@ private fun MainActivity.jumpToEntryFolder(
     } else {
         pool.filter { candidate ->
             candidate.directory && candidate.fileId.isNotEmpty() && candidate.path.isNotEmpty() &&
-                parentPath.startsWith(candidate.path.trimEnd('/')) && candidate.path != entry.path
+                (parentPath == candidate.path.trimEnd('/') ||
+                    parentPath.startsWith(candidate.path.trimEnd('/') + "/")) && candidate.path != entry.path
         }.maxByOrNull { it.path.length }
     }
     if (ancestor != null) {
@@ -709,232 +740,11 @@ private fun MainActivity.jumpToEntryFolder(
         )
         return
     }
-    // 兜底：同来源就停在当前目录栈，否则回来源根。
-    if (source.id == gid || source.id == homeMonitorId) {
-        val target = if (entry.isDisk) Screen.DISK else Screen.GROUPS
-        if (screen == target && favoriteFolderRootDepth != null) {
-            refresh()
-            return
-        }
-        if (entry.isDisk && diskProvider != entry.provider) setDiskProvider(entry.provider)
-        tabFolders[target] = folders.toList()
-        tabScroll[target] = contentScroll.scrollY
-        showScreen(target)
-        return
-    }
-    openFavoriteDirectory(source)
+    openRecentSourceRoot()
 }
 
 
-private fun MainActivity.showHomeUpdates(key: String, source: String) {
-    fun loadEntries(): List<Pair<PanEntry, Long>> = homeUpdates[key].orEmpty().ifEmpty {
-        // 群组只显示入口、没有新条目时，直接展示已知的最近更新列表。
-        courseCache.readPage("recent:$source", 1)?.entries.orEmpty().map {
-            it to if (it.modifiedAt in 1 until 10_000_000_000L) it.modifiedAt * 1_000 else it.modifiedAt
-        }
-    }.sortedByDescending { it.second }
-    var entries = loadEntries()
-    val account = AccountScope.current
-    val shift = shareSources().firstOrNull { it.id == source }
-    val kindLabel = shift?.let { sourceKindShortLabel(it) }
-        ?: if (sourceKindOf(source) == SourceKind.GROUP) "群组" else ""
-    val view = layoutInflater.inflate(R.layout.dialog_recent_updates, null, false)
-    val dialog = Dialog(this)
-    fun contextCurrent() = account == AccountScope.current && updateSourceId() == source
-
-    val subtitle = view.findViewById<TextView>(R.id.recentSubtitle)
-    val list = view.findViewById<ListView>(R.id.recentList)
-    val empty = view.findViewById<TextView>(R.id.recentEmpty)
-    val readAll = view.findViewById<TextView>(R.id.recentReadAll)
-    val filters = view.findViewById<LinearLayout>(R.id.recentFilters)
-    val chips = linkedMapOf<MediaFilter, TextView>()
-    var rows: List<RecentUpdateRow> = emptyList()
-    var playback: List<PanEntry> = emptyList()
-    // getView 会被反复调用（200 条的列表滚动一次就是几百次），这里缓存一份集合，
-    // 逐行只做 in 查找 —— 与 addCourseRows 的做法一致。星标切换后重算（低频）。
-    var favoriteKeys = favorites.all().map(::entryKey).toSet()
-    var favoriteDirs = favoriteDirectorySourceIds()
-    fun isStarredNow(entry: PanEntry): Boolean =
-        entryKey(entry) in favoriteKeys ||
-            entry.favoriteDirectorySourceId()?.let { it in favoriteDirs } == true
-    val todayStart = dayStartOf(System.currentTimeMillis())
-    val yesterdayStart = dayStartOf(todayStart - 1)
-    val dayKey: (Long) -> Long = ::dayStartOf
-    val dayLabel: (Long) -> String = { recentDayLabel(it, todayStart, yesterdayStart) }
-
-    val adapter = object : BaseAdapter() {
-        override fun getCount() = rows.size
-        override fun getItem(position: Int) = rows[position]
-        override fun getItemId(position: Int) = position.toLong()
-        override fun getViewTypeCount() = 2
-        override fun getItemViewType(position: Int) = if (rows[position] is RecentUpdateRow.DayHeader) 0 else 1
-        override fun isEnabled(position: Int) = rows[position] is RecentUpdateRow.EntryRow
-        override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
-            when (val row = rows[position]) {
-                is RecentUpdateRow.DayHeader -> {
-                    val cell = convertView ?: layoutInflater.inflate(R.layout.item_recent_day, parent, false)
-                    (cell as TextView).text = recentDayTitle(row.label, row.count)
-                    cell
-                }
-                is RecentUpdateRow.EntryRow -> {
-                    val cell = convertView ?: layoutInflater.inflate(R.layout.item_recent_update, parent, false)
-                    val entry = row.entry
-                    paintMediaIcon(cell.findViewById(R.id.recentIcon), PanApi.kindOf(entry), entry.directory)
-                    cell.findViewById<TextView>(R.id.recentName).text = entry.name
-                    cell.findViewById<TextView>(R.id.recentMeta).text = recentEntryMeta(
-                        mediaKindLabel(PanApi.kindOf(entry), entry.directory, formatOf(entry)),
-                        recentClock(row.detectedAt),
-                    )
-                    cell.findViewById<TextView>(R.id.recentSource).text =
-                        "来源 " + recentEntryFolder(entry.path, entry.name)
-                    val star = cell.findViewById<ImageView>(R.id.recentStar)
-                    paintFavorite(star, isStarredNow(entry))
-                    star.setOnClickListener {
-                        if (contextCurrent() && hasVerifiedAccount()) {
-                            val nowStarred = toggleFavorite(entry)
-                            favoriteKeys = favorites.all().map(::entryKey).toSet()
-                            favoriteDirs = favoriteDirectorySourceIds()
-                            paintFavorite(star, nowStarred)
-                        }
-                    }
-                    // 长按监听会让 cell 变成 longClickable，View.onTouchEvent 返回 true 后
-                    // ListView 收不到事件，onItemClick 就不会触发 —— 所以点击也交给 cell 自己处理。
-                    cell.setOnClickListener {
-                        if (!contextCurrent()) return@setOnClickListener
-                        // 音频/视频要先取播放地址（1~3 秒）。这期间不关弹层，只在副标题给个提示，
-                        // 等播放页真正起来时由播放侧 dismiss —— 否则关掉弹层会露出底层页面，
-                        // 看起来像「点播放跳回首页」。目录/文档/图片没有等待期，照旧立即关闭。
-                        val kind = PanApi.kindOf(entry)
-                        val waitsForPlayer = kind == MediaKind.AUDIO || kind == MediaKind.VIDEO
-                        if (!waitsForPlayer) dialog.dismiss()
-                        openEntry(entry, playback, currentPlaybackListKey())
-                        if (waitsForPlayer) {
-                            browseDialogHint?.invoke(
-                                if (kind == MediaKind.AUDIO) "正在获取播放地址…" else "正在获取播放清单…",
-                            )
-                        }
-                    }
-                    cell.setOnLongClickListener {
-                        if (!contextCurrent()) return@setOnLongClickListener true
-                        dialog.dismiss()
-                        showRecentEntryActions(entry, source, playback, entries.map { it.first })
-                        true
-                    }
-                    cell.findViewById<View>(R.id.recentDivider).visibility =
-                        if (position == rows.lastIndex) View.GONE else View.VISIBLE
-                    cell
-                }
-            }
-    }
-    list.adapter = adapter
-
-    var activeFilter = MediaFilter.ALL
-
-    // 播放提示会临时改写副标题，恢复时要拿回原来的计数文案。
-    var baseSubtitle: CharSequence? = null
-    browseDialogHint = { hint ->
-        if (dialog.isShowing) {
-            if (hint == null) {
-                baseSubtitle?.let { subtitle.text = it }
-                baseSubtitle = null
-            } else {
-                if (baseSubtitle == null) baseSubtitle = subtitle.text
-                subtitle.text = hint
-            }
-        }
-    }
-
-    fun render(filter: MediaFilter) {
-        activeFilter = filter
-        baseSubtitle = null
-        chips.forEach { (kind, chip) -> setTabActive(chip, kind == filter) }
-        val shown = entries.filter { filter.includes(PanApi.kindOf(it.first)) }
-        playback = shown.map { it.first }
-        rows = recentUpdateRows(shown, dayKey, dayLabel)
-        subtitle.text = recentUpdateSubtitle(shift?.name.orEmpty(), kindLabel, shown.size)
-        empty.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
-        adapter.notifyDataSetChanged()
-        list.setSelection(0)
-    }
-
-    MediaFilter.entries.forEach { filter ->
-        val chip = headAction(filter.label) { render(filter) }
-        chips[filter] = chip
-        filters.addView(chip, LinearLayout.LayoutParams(-2, dp(44)).apply {
-            marginEnd = dp(5)
-            marginStart = if (filter == MediaFilter.ALL) 0 else dp(5)
-        })
-    }
-
-    // 点击由 item 自己的 OnClickListener 处理（见 getView），这里不再重复注册。
-    readAll.setOnClickListener {
-        if (!contextCurrent()) return@setOnClickListener
-        val displayed = entries.toSet()
-        val remaining = homeUpdates[key].orEmpty().filterNot { it in displayed }
-        if (remaining.isEmpty()) homeUpdates.remove(key) else homeUpdates[key] = remaining
-        renderHomeUpdateButton()
-        readAll.text = "已读"
-        readAll.isEnabled = false
-    }
-    view.findViewById<ImageView>(R.id.recentClose).setOnClickListener { dialog.dismiss() }
-    // 下拉刷新：群组直接重新拉一次最近更新；首页关注的是网盘目录时走目录检测。
-    val swipe = view.findViewById<SwipeRefreshLayout>(R.id.recentRefresh)
-    swipe.setColorSchemeColors(color(R.color.accentInk))
-    swipe.setProgressBackgroundColorSchemeColor(color(R.color.surface))
-    // 系统刷新圈固定画在容器顶部、不推开子视图，所以刷新期间给列表补一段等高的上内边距，
-    // 否则圆圈会压住第一行的标题。
-    val listTop = list.paddingTop
-    val refreshBand = dp(46)
-    fun reserveBand(active: Boolean) {
-        val target = if (active) listTop + refreshBand else listTop
-        if (list.paddingTop != target) list.setPadding(list.paddingLeft, target, list.paddingRight, list.paddingBottom)
-    }
-    swipe.setOnRefreshListener {
-        if (!contextCurrent() || !hasActiveSession(providerOfSourceId(source))) {
-            swipe.isRefreshing = false
-            return@setOnRefreshListener
-        }
-        fun finish(message: String?) {
-            swipe.isRefreshing = false
-            reserveBand(false)
-            if (isDestroyed || isFinishing || !contextCurrent()) return
-            // 刷新后重新取一遍：有新条目时 homeUpdates 已带上它们，否则回落到缓存列表。
-            entries = loadEntries()
-            render(activeFilter)
-            if (message != null) toast(message)
-        }
-        when {
-            sourceKindOf(source) == SourceKind.GROUP -> {
-                reserveBand(true)
-                checkGroupUpdates(source, force = true) { finish(it) }
-            }
-            isHomeRoot() && !homeCheckInFlight -> {
-                reserveBand(true)
-                startHomeCheck(onRefresh = { finish(it) })
-            }
-            else -> {
-                swipe.isRefreshing = false
-                toast("当前来源暂不支持刷新")
-            }
-        }
-    }
-    // 已经站在同一个群组文件库的根目录上时，就不再给「打开目录」这个原地跳转。
-    val alreadyThere = screen == Screen.GROUPS && folders.isEmpty() && updateSourceId() == source
-    view.findViewById<View>(R.id.recentFooter).visibility = if (alreadyThere) View.GONE else View.VISIBLE
-    view.findViewById<TextView>(R.id.recentOpenDir).setOnClickListener {
-        if (!contextCurrent()) return@setOnClickListener
-        dialog.dismiss()
-        if (gid != source) setActiveGroup(source)
-        tabFolders.remove(Screen.GROUPS)
-        tabScroll.remove(Screen.GROUPS)
-        addressBookOpen = false
-        showScreen(Screen.GROUPS)
-        homeSourceLibraryOpen = true
-    }
-    render(MediaFilter.ALL)
-    showBrowseDialog(dialog, view)
-}
-
+/** 播放历史等仍有以弹层承载的内容，统一在这里套上居中外框并登记。 */
 private fun MainActivity.showBrowseDialog(dialog: Dialog, view: View) {
     browsePageDialog?.dismiss()
     browsePageDialog = dialog
@@ -950,6 +760,7 @@ private fun MainActivity.showBrowseDialog(dialog: Dialog, view: View) {
     dialog.show()
     sizeBrowsePage(dialog)
 }
+
 
 internal fun MainActivity.sizeBrowsePage(dialog: Dialog) {
     val wide = navigationLayout != MainNavigationLayout.BOTTOM

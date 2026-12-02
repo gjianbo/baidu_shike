@@ -2,9 +2,6 @@ package com.hnwd.bdplayer
 
 import android.app.Activity
 import android.net.Uri
-import android.widget.FrameLayout
-import android.widget.ProgressBar
-import androidx.appcompat.app.AlertDialog
 import java.io.File
 import org.json.JSONObject
 
@@ -30,6 +27,12 @@ internal interface DocumentPreviewHost {
     fun verifyAccount()
     fun withBdstoken(onReady: (String) -> Unit, onFailure: () -> Unit)
     fun evaluateJavascript(script: String, onResult: (String?) -> Unit)
+
+    /** 统一「解析中」浮条：下载进度（0,0 表示刚开始、总长未知）。默认空实现，宿主可不接。 */
+    fun reportLoadProgress(done: Long, total: Long) {}
+
+    /** 统一「解析中」浮条：本次打开结束（进下一屏 / 失败 / 取消），收起浮条。 */
+    fun reportLoadDone() {}
     /** 纯文本：打开应用内阅读页。 */
     fun openTextReader(entry: PanEntry, file: File)
     /** Office / 压缩包：把下载好的本地文件交给系统应用。 */
@@ -66,15 +69,23 @@ internal class DocumentPreviewSection(
     private val activity: Activity get() = host.hostActivity
     private val cache by lazy { PreviewCache.get(activity) }
     private var openId = 0
-    private var loading: AlertDialog? = null
     private val fetcher by lazy { DocumentFileFetcher(host.hostActivity) }
 
-    /** 账号失效 / 页面不可见：中止进行中的加载。 */
+    /** 账号失效 / 页面不可见：中止进行中的加载。**不收浮条** —— 收浮条只归用户取消。 */
     fun close() {
         openId++
         fetcher.cancel()
-        loading?.dismiss()
-        loading = null
+    }
+
+    /**
+     * 用户从浮条上按了「取消」。
+     *
+     * 不能直接把收浮条塞进 [close]：`onStop` 也调 close，会把别的链路（音频/视频）
+     * 正在显示的进度一起清掉。
+     */
+    fun cancel() {
+        close()
+        host.reportLoadDone()
     }
 
     /** Activity 销毁：连下载线程一起释放。 */
@@ -86,17 +97,15 @@ internal class DocumentPreviewSection(
     fun open(entry: PanEntry) {
         val quark = entry.provider == SourceProvider.QUARK
         if (if (quark) !host.sessionReady(SourceProvider.QUARK) else !host.accountVerified()) {
+            host.reportLoadDone()
             host.setStatus("请确认网盘登录后重试。")
             return
         }
         val id = ++openId
         host.bumpListRequest()
         mediaLinks.dismissCaptcha(RequestLane.LIST)
-        if (loading != null) {
-            fetcher.cancel()
-            loading?.dismiss()
-            loading = null
-        }
+        // 新的一次打开作废上一次仍在跑的下载。
+        fetcher.cancel()
         val account = host.playbackAccount(entry)
         val key = mediaCacheKey(account, entry)
         val target = documentTarget(entry)
@@ -104,6 +113,7 @@ internal class DocumentPreviewSection(
         val cacheName = "$key.$ext"
         cache.acquire(PreviewCache.Kind.DOCUMENT, cacheName)?.let {
             host.setStatus("")
+            host.reportLoadDone()
             openCached(entry, target, it)
             return
         }
@@ -116,6 +126,7 @@ internal class DocumentPreviewSection(
             return
         }
         if (!host.isReady()) {
+            host.reportLoadDone()
             host.setStatus("请确认网盘登录后重试。")
             return
         }
@@ -129,12 +140,18 @@ internal class DocumentPreviewSection(
                 requestLink(entry, target, viewer, id, key, cacheName, ext)
             } else {
                 host.fetchJson(PanApi.viewer(), lane = RequestLane.LIST, onFailure = {
-                    if (isCurrent(id, account)) host.setStatus(VIEWER_UK_ERROR)
+                    if (isCurrent(id, account)) {
+                        host.reportLoadDone()
+                        host.setStatus(VIEWER_UK_ERROR)
+                    }
                 }) { json ->
                     if (!isCurrent(id, account)) return@fetchJson
                     val uk = runCatching { requireViewerUk(viewerUkFromJson(json)) }.getOrNull()
                     if (uk != null) requestLink(entry, target, uk, id, key, cacheName, ext)
-                    else host.setStatus(VIEWER_UK_ERROR)
+                    else {
+                        host.reportLoadDone()
+                        host.setStatus(VIEWER_UK_ERROR)
+                    }
                 }
             }
         }
@@ -169,7 +186,7 @@ internal class DocumentPreviewSection(
             return
         }
         fun isCurrent() = isCurrent(id, viewer)
-        val fail = { if (isCurrent()) host.setStatus("文档打开失败，请重试。") }
+        val fail = { if (isCurrent()) { host.reportLoadDone(); host.setStatus("文档打开失败，请重试。") } }
         fun receive(link: Uri) {
             if (!isCurrent()) return
             addresses.saveLink(key, link)
@@ -205,40 +222,14 @@ internal class DocumentPreviewSection(
     ) {
         val quark = entry.provider == SourceProvider.QUARK
         if (!isCurrent(id, account, entry.provider)) return
-        loading?.dismiss()
-        val bar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100
-            isIndeterminate = true
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-            )
-        }
-        val dialog = AlertDialog.Builder(activity)
-            .setTitle(entry.name)
-            .setMessage("正在加载文档…")
-            .setView(activity.padded(bar))
-            .setCancelable(false)
-            .setNegativeButton("取消") { _, _ ->
-                openId++
-                fetcher.cancel()
-                loading = null
-                host.setStatus("")
-            }
-            .show()
-        loading = dialog
+        // 进度统一交浮条：不再弹阻塞对话框，用户始终留在原来的列表上。
+        host.reportLoadProgress(0, 0)
         fun paint(progress: PdfProgress) {
-            if (loading !== dialog) return
-            val percent = pdfProgressPercent(progress.bytesDone, progress.bytesTotal)
-            bar.isIndeterminate = percent < 0
-            if (percent >= 0) bar.progress = percent
-            dialog.setMessage(documentProgressText(progress.bytesDone, progress.bytesTotal))
+            host.reportLoadProgress(progress.bytesDone, progress.bytesTotal)
         }
         fun complete(result: Result<File>) {
-            if (loading === dialog) {
-                dialog.dismiss()
-                loading = null
-            }
+            // 迟到回调（已切号 / 已换文件）：**不要收浮条** —— 浮条此刻属于更新的一次打开，
+            // 收了会把新请求的进度误清。旧请求留的浮条由新请求自己的收尾或账号刷新收敛。
             if (!isCurrent(id, account, entry.provider)) {
                 result.getOrNull()?.let(cache::discard)
                 return
@@ -246,6 +237,8 @@ internal class DocumentPreviewSection(
             result.mapCatching { temp ->
                 try {
                     openCached(entry, target, cache.publish(PreviewCache.Kind.DOCUMENT, cacheName, temp))
+                    host.reportLoadDone()
+                    host.setStatus("")
                 } finally {
                     cache.discard(temp)
                 }
@@ -263,6 +256,7 @@ internal class DocumentPreviewSection(
                     return@onFailure
                 }
                 val message = documentFailureMessage(error)
+                host.reportLoadDone()
                 host.setStatus(message)
                 if (quark) host.say(message)
             }

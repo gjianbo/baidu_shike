@@ -680,6 +680,12 @@
         android:paddingBottom="6dp"
         android:visibility="gone" />
 
+    <!-- 统一「解析中」浮条宿主：底部占位，出现时只把上方内容区压低，不覆盖任何按钮。 -->
+    <FrameLayout
+        android:id="@+id/loadStripHost"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content" />
+
     <include
         layout="@layout/view_course_switch"
         android:layout_width="match_parent"

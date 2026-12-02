@@ -8,7 +8,7 @@ package com.hnwd.bdplayer
  * 只做可见性提升，成员定义与语义完全不变。
  */
 
-internal enum class Screen { HOME, DISK, GROUPS, FAVORITES, SETTINGS }
+internal enum class Screen { HOME, DISK, GROUPS, FAVORITES, SETTINGS, RECENT }
 
 /** 播放取址走哪条链路：系统音频会话，还是网页兜底播放。 */
 internal enum class PlaybackRoute { AUDIO, WEB_AUDIO }

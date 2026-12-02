@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 「本次新检测到」的标识底色：比收藏星标更淡、更靠近标题，读作状态而不是操作。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@color/accentSoft" />
+    <corners android:radius="4dp" />
+</shape>

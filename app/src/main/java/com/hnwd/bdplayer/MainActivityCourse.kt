@@ -623,6 +623,7 @@ internal fun View.paintAudioLoading(loading: Boolean) {
 internal fun MainActivity.currentPlaybackListKey(): String {
     val parent = folders.lastOrNull()
     return when {
+        screen == Screen.RECENT -> recentUpdateKey(recentSource)
         parent != null && parent.isDisk -> "D:${parent.fileId}"
         parent != null -> "G:${parent.gid}:${parent.messageId}:${parent.fileId}"
         screen == Screen.DISK -> "D:root"

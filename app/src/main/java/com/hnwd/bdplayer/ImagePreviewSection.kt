@@ -3,7 +3,6 @@ package com.hnwd.bdplayer
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
-import androidx.appcompat.app.AlertDialog
 import java.io.File
 import org.json.JSONObject
 
@@ -29,6 +28,12 @@ internal interface ImagePreviewHost {
     fun verifyAccount()
     fun withBdstoken(onReady: (String) -> Unit, onFailure: () -> Unit)
     fun evaluateJavascript(script: String, onResult: (String?) -> Unit)
+
+    /** 统一「解析中」浮条：下载进度（0,0 表示刚开始、总长未知）。默认空实现，宿主可不接。 */
+    fun reportLoadProgress(done: Long, total: Long) {}
+
+    /** 统一「解析中」浮条：本次打开结束（进下一屏 / 失败 / 取消），收起浮条。 */
+    fun reportLoadDone() {}
     /** 交给宿主注册的 ActivityResultLauncher，切图结果要能回传到同一份列表。 */
     fun launchViewer(intent: Intent, cachedFile: File? = null)
 
@@ -60,7 +65,6 @@ internal class ImagePreviewSection(
     private val cache by lazy { PreviewCache.get(activity) }
     private var openId = 0
     private var saveOriginal = false
-    private var loading: AlertDialog? = null
     private var gallery: List<PanEntry> = emptyList()
     private val fetcher by lazy { ImageFileFetcher(host.hostActivity) }
 
@@ -74,8 +78,17 @@ internal class ImagePreviewSection(
         openId++
         saveOriginal = false
         fetcher.cancel()
-        loading?.dismiss()
-        loading = null
+    }
+
+    /**
+     * 用户从浮条上按了「取消」。
+     *
+     * 不能直接在 [close] 里收浮条：`open()` / `openOriginal()` 开头的 self-close 会把
+     * 刚亮起来的浮条立刻关掉，所以收浮条只在「用户主动取消」这一个入口做。
+     */
+    fun cancel() {
+        close()
+        host.reportLoadDone()
     }
 
     /** Activity 销毁：连下载线程一起释放。 */
@@ -88,6 +101,7 @@ internal class ImagePreviewSection(
         val quark = entry.provider == SourceProvider.QUARK
         val sessionReady = if (quark) host.sessionReady(SourceProvider.QUARK) else host.accountVerified()
         if (!sessionReady) {
+            host.reportLoadDone()
             host.setStatus("请确认网盘登录后重试。")
             return
         }
@@ -104,6 +118,8 @@ internal class ImagePreviewSection(
             cacheKey = { image -> mediaCacheKey(account, image) },
             shareInfo = { image -> PanApi.imageShareInfo(image) },
         )
+        // 签名看图地址直连，没有等待期：起来就收浮条（延迟阈值保证它本来就没显示过）。
+        host.reportLoadDone()
         host.launchViewer(ImageViewerActivity.galleryIntent(activity, items, galleryState.position, entry.provider))
         host.setStatus("")
     }
@@ -123,6 +139,7 @@ internal class ImagePreviewSection(
         val ext = ImageTypes.ext(entry.name)
         val cacheName = "$key.$ext"
         cache.acquire(PreviewCache.Kind.IMAGE, cacheName)?.let { file ->
+            host.reportLoadDone()
             openCachedImage(entry, file)
             return
         }
@@ -197,23 +214,11 @@ internal class ImagePreviewSection(
         fromCache: Boolean = false,
     ) {
         if (!isCurrentImage(id, account)) return
-        loading?.dismiss()
-        val dialog = AlertDialog.Builder(activity)
-            .setTitle(entry.name)
-            .setMessage("正在加载原图…")
-            .setCancelable(false)
-            .setNegativeButton("取消") { _, _ ->
-                close()
-                host.setStatus("")
-            }
-            .show()
-        loading = dialog
+        // 进度统一交浮条：原图下载本身没有字节回调，只报「正在下载」的不确定态。
+        host.reportLoadProgress(0, 0)
         val ext = ImageTypes.ext(entry.name)
         fun complete(result: Result<File>) {
-            if (loading === dialog) {
-                dialog.dismiss()
-                loading = null
-            }
+            // 迟到回调（已切号 / 已换图）：不要收浮条，它此刻属于更新的一次打开。
             if (!isCurrentImage(id, account)) {
                 result.getOrNull()?.let(cache::discard)
                 return
@@ -221,6 +226,7 @@ internal class ImagePreviewSection(
             result.mapCatching { temp ->
                 try {
                     openCachedImage(entry, cache.publish(PreviewCache.Kind.IMAGE, "$key.$ext", temp))
+                    host.reportLoadDone()
                 } finally {
                     cache.discard(temp)
                 }
@@ -239,6 +245,7 @@ internal class ImagePreviewSection(
 
     private fun showOriginalFailure(reason: String) {
         val message = if (saveOriginal) "保存原图失败：$reason" else reason
+        host.reportLoadDone()
         host.setStatus(message)
         if (saveOriginal) host.say(message)
     }

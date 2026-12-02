@@ -13,6 +13,21 @@ class RecentUpdateLogicTest {
     private val dayLabel: (Long) -> String = { "第${it}天" }
 
     @Test
+    fun combinesDetectedUpdatesWithCachedEntriesWithoutDroppingOlderRows() {
+        val cachedVideo = video.copy(modifiedAt = 1_700_000_000_000L)
+        val cachedAudio = audio.copy(modifiedAt = 1_700_000_001L)
+        val uncached = video.copy(fileId = "file-3")
+        val detectedAt = 1_700_000_100_000L
+
+        val result = mergeRecentUpdates(
+            listOf(cachedVideo, cachedAudio),
+            listOf(video to detectedAt, uncached to detectedAt),
+        )
+
+        assertEquals(listOf(cachedVideo to detectedAt, uncached to detectedAt, cachedAudio to 1_700_000_001_000L), result)
+    }
+
+    @Test
     fun detectsUpdatedFilesBeyondPreviewLimitAndDoesNotFlagLegacyUnknownTimestamps() {
         val baseline = (1..205).associate { "file-$it" to 100L }
         val updated = video.copy(fileId = "file-205", modifiedAt = 200)

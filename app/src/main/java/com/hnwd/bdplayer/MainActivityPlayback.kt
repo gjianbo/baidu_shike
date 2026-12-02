@@ -185,6 +185,8 @@ internal fun MainActivity.resolveAudio(
         if (openPlayer) pending.openPlayer = true
         return
     }
+    // 音频取址可能要等转码排队，进度统一走底部浮条；取消直接复用已有的中止逻辑。
+    beginLoad(entry) { cancelPendingAudioRequest() }
     val waitingForAccount = !hasSession && (checkingAccount || !ready)
     val waitingForController = hasSession && controller?.isConnected != true
     val account = AccountScope.current
@@ -199,6 +201,7 @@ internal fun MainActivity.resolveAudio(
         return
     }
     if (!hasSession) {
+        finishLoad()
         status.text = "请确认网盘登录后重试。"
         return
     }
@@ -489,6 +492,8 @@ internal fun MainActivity.startPdfReader(entry: PanEntry, file: File) {
 
 
 private fun MainActivity.startBackgroundAudio(entry: PanEntry, uri: Uri, playlist: ByteArray? = null) {
+    // 地址到手、要交给播放器了：浮条到此为止（后面的失败走播放页自己的提示）。
+    finishLoad()
     val request = pendingAudioRequest?.takeIf { sameEntry(it.entry, entry) } ?: return
     val player = controller
     if (player == null || !player.isConnected) {
@@ -678,6 +683,7 @@ internal fun MainActivity.cancelPendingAudioRequest() {
     pendingAudioRequest = null
     pendingAudioPage = null
     updateAudioRequestMessage(null)
+    finishLoad()
 }
 
 
@@ -695,6 +701,7 @@ internal fun MainActivity.failAudioRequest(message: String) {
         renderCourseSwitch()
     }
     updateAudioRequestMessage(message)
+    finishLoad()
     if (showFeedback) toast(message)
 }
 
@@ -706,6 +713,8 @@ internal fun MainActivity.updateAudioRequestMessage(message: String?) {
         message != null -> status.text = message
         previous != null && status.text == previous -> status.text = ""
     }
+    // 同一句话同时给浮条当补充说明：转码排队、换原始文件这些只有音频链路会讲。
+    if (message != null) updateLoad(note = message)
     refreshAudioPageMessage?.invoke()
 }
 
@@ -1150,7 +1159,8 @@ internal fun MainActivity.closeAudioPage() {
     native.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
     if (!isDestroyed && !isFinishing) {
         updateNowPlaying()
-        renderHomeSections()
+        if (screen == Screen.RECENT && recentNews.isNotEmpty()) refreshRecentPage()
+        else renderHomeSections()
     }
 }
 
@@ -1212,12 +1222,11 @@ internal fun MainActivity.startVideo(
     cancelPendingAudioRequest()
     controller?.pause()
     videoResolver.cancel()
-    videoLoading?.dismiss()
-    val loading = AlertDialog.Builder(this)
-        .setMessage("正在获取视频播放清单…")
-        .setNegativeButton("取消") { dialog, _ -> dialog.cancel() }
-        .create()
-    loading.setOnCancelListener {
+    // 不再弹阻塞对话框：取址进度交给统一浮条，播放页挂好时浮条自动收起。
+    // token 只作「这次取址还是不是当前那次」的身份标记。
+    val loading = Any()
+    videoLoading = loading
+    beginLoad(entry) {
         if (videoLoading === loading) {
             videoLoading = null
             loadingVideo = null
@@ -1226,15 +1235,14 @@ internal fun MainActivity.startVideo(
             mediaLinks.dismissCaptcha(RequestLane.VIDEO)
             videoResolver.cancel()
             releaseIdlePreviousPage()
+            finishLoad()
         }
     }
-    videoLoading = loading
-    if (activityVisible) loading.show()
     fun openStream(result: Result<MediaSource>, onSourceError: (() -> Unit)? = null) {
         if (videoLoading !== loading) return
         videoLoading = null
         loadingVideo = null
-        loading.dismiss()
+        finishLoad()
         if (isDestroyed || isFinishing || account != playbackAccount(entry) ||
             (!activityVisible && videoPage?.canPlayInBackground() != true)
         ) {
@@ -1314,7 +1322,10 @@ internal fun MainActivity.startVideo(
                     if (videoPage === closed) {
                         videoPage = null
                         videoSleepTimer.set(0)
-                        if (!isDestroyed) renderHomeSections()
+                        if (!isDestroyed && !isFinishing) {
+                            if (screen == Screen.RECENT && recentNews.isNotEmpty()) refreshRecentPage()
+                            else renderHomeSections()
+                        }
                     }
                 },
             )
@@ -1391,7 +1402,7 @@ internal fun MainActivity.startVideo(
                 val error = result.exceptionOrNull()
                 val cachedOriginal = if (entry.isDisk) mediaAddresses.link(key) else null
                 if (error is TranscodingPending && cachedOriginal == null && attempt < VIDEO_TRANSCODING_ATTEMPTS) {
-                    loading.setMessage("视频正在转码，请稍候…")
+                    updateLoad(note = "视频正在转码，请稍候…")
                     web.postDelayed({ fetch() }, VIDEO_TRANSCODING_RETRY_MS)
                     return@start
                 }
@@ -1402,7 +1413,7 @@ internal fun MainActivity.startVideo(
                     else -> null
                 }
                 if (entry.isDisk && fallbackReason != null) {
-                    loading.setMessage("$fallbackReason，正在改用原始文件播放…")
+                    updateLoad(note = "$fallbackReason，正在改用原始文件播放…")
                     cachedOriginal?.let { link ->
                         playOriginal(link)
                         return@start

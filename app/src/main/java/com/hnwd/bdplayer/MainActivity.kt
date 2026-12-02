@@ -83,6 +83,17 @@ class MainActivity : AppCompatActivity() {
     internal lateinit var contentScroll: ScrollView
     internal var homeRefreshFeedback: HomeRefreshFeedback? = null
     internal lateinit var status: TextView
+    /**
+     * 统一「解析中」浮条。可以同时挂多份（主界面 + 最近更新弹层），
+     * 全部读同一份 [openingLoad] —— 谁可见就是谁在显示，弹层关掉后主界面那份接上。
+     */
+    internal val loadStrips = mutableListOf<MediaLoadStrip>()
+
+    /** 当前正在进行的打开请求；null 表示没有等待中的解析。 */
+    internal var openingLoad: MediaLoad? = null
+
+    /** 本次打开请求的起始时刻，配合 [loadShouldShow] 做「短任务不闪」。 */
+    internal var openingLoadAt = 0L
     internal lateinit var title: TextView
     internal lateinit var appSub: TextView
     internal lateinit var sourceName: TextView
@@ -201,7 +212,11 @@ class MainActivity : AppCompatActivity() {
                 else imagePreview.open(entry, imagePreview.entries())
             }
         }
-    internal var videoLoading: AlertDialog? = null
+    /**
+     * 视频取址中的身份标记（不再是对话框：进度统一走底部浮条）。
+     * 仍用 `videoLoading === token` 判断「这次取址还是不是当前那次」，所以类型只要求可比较。
+     */
+    internal var videoLoading: Any? = null
     internal var videoOpenError: AlertDialog? = null
     internal var appUpdateCheck: UpdateManager.CheckRequest? = null
     internal var appUpdateLoadingDialog: AlertDialog? = null
@@ -333,6 +348,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
     internal var screen = Screen.HOME
+    /** 「最近更新」独立页：当前来源 id 与打开前的页面（返回时回到它）。 */
+    internal var recentSource = ""
+    internal var recentAccount = ""
+    internal var recentOrigin = Screen.HOME
+    internal var recentOriginHomeLibrary = false
+    internal var recentOriginFromFavorites = false
+    internal var recentFilter = MediaFilter.ALL
+    internal var recentNews: List<Pair<PanEntry, Long>> = emptyList()
     internal var recent = true
     internal lateinit var shell: LinearLayout
     internal lateinit var navigationRail: ScrollView
@@ -345,7 +368,12 @@ class MainActivity : AppCompatActivity() {
     @Volatile internal var requestId = 0
     internal var gid = ""
     internal var homeMonitorId = ""
-    internal val browseSourceId: String get() = if (screen == Screen.HOME) homeMonitorId else gid
+    internal val browseSourceId: String
+        get() = when (screen) {
+            Screen.HOME -> homeMonitorId
+            Screen.RECENT -> recentSource
+            else -> gid
+        }
     /** 网盘页当前网盘独立于来源选择。 */
     internal var diskProvider = SourceProvider.BAIDU
     internal var bdstoken = ""
@@ -615,7 +643,11 @@ class MainActivity : AppCompatActivity() {
         }
         btnBack = shell.findViewById(R.id.btnBack)
         btnBack.setOnClickListener {
-            if (folders.isNotEmpty()) returnToFolder(folders.lastIndex) else backFromDriveSource()
+            when {
+                screen == Screen.RECENT -> closeRecentPage()
+                folders.isNotEmpty() -> returnToFolder(folders.lastIndex)
+                else -> backFromDriveSource()
+            }
         }
         shell.findViewById<View>(R.id.drivePersonal).setOnClickListener { openPersonalDrive() }
         shell.findViewById<View>(R.id.driveContacts).setOnClickListener { openAddressBook() }
@@ -632,6 +664,7 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { requestBrowseRefresh() }
         }
         status = shell.findViewById(R.id.status)
+        loadStrips += MediaLoadStrip.attach(shell.findViewById(R.id.loadStripHost))
         nowPlaying = shell.findViewById(R.id.miniPlayer)
         historyPanel = shell.findViewById(R.id.historyPanel)
         content = shell.findViewById(R.id.content)
@@ -757,6 +790,14 @@ class MainActivity : AppCompatActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString(STATE_SCREEN, screen.name)
+        if (screen == Screen.RECENT) {
+            outState.putString("recent_source", recentSource)
+            outState.putString("recent_account", recentAccount)
+            outState.putString("recent_origin", recentOrigin.name)
+            outState.putBoolean("recent_origin_home_library", recentOriginHomeLibrary)
+            outState.putBoolean("recent_origin_from_favorites", recentOriginFromFavorites)
+            outState.putString("recent_filter", recentFilter.name)
+        }
         outState.putBoolean("address_book_open", addressBookOpen)
         outState.putBoolean("favorites_origin_address_book", favoritesOriginAddressBook)
         favoriteFolderRootDepth?.let { outState.putInt("favorite_folder_root_depth", it) }
@@ -1159,6 +1200,7 @@ class MainActivity : AppCompatActivity() {
             native.isGone -> showApp()
             (screen == Screen.DISK || screen == Screen.GROUPS) && selectionMode -> exitSelection()
             screen == Screen.FAVORITES -> closeFavorites()
+            screen == Screen.RECENT -> closeRecentPage()
             screen == Screen.GROUPS && folders.isEmpty() -> backFromDriveSource()
             folders.isNotEmpty() -> returnToFolder(folders.lastIndex)
             screen != Screen.HOME -> showScreen(Screen.HOME)
@@ -1184,7 +1226,6 @@ class MainActivity : AppCompatActivity() {
         nowPlaying.post(nowPlayingTicker)
         restoreVideoIfReady()
         continueCachedHomeAudio()
-        videoLoading?.show()
         videoOpenError?.show()
         // controller 与账号校验可能都还没就绪；openCurrentPlayback 只在守卫成立时
         // 才展开并清零，否则保留标志，等 controller 回调 / updateNowPlaying 继续重试。
@@ -1206,10 +1247,10 @@ class MainActivity : AppCompatActivity() {
         stoppedVideo = videoPage?.snapshot()
         videoPage?.pauseForBackground()
         if (videoOpenError?.isShowing == true) dismissVideoOpenError()
-        videoLoading?.dismiss()
         if (loadingVideo?.audioOnly != true || videoPage?.canPlayInBackground() != true) {
             videoResolver.cancel()
             videoLoading = null
+            finishLoad()
         }
         super.onStop()
     }
@@ -1666,6 +1707,11 @@ class MainActivity : AppCompatActivity() {
         override fun sessionReady(provider: SourceProvider) = hasActiveSession(provider)
         override fun playbackAccount(entry: PanEntry) = this@MainActivity.playbackAccount(entry)
 
+        override fun reportLoadProgress(done: Long, total: Long) =
+            this@MainActivity.updateLoad(LoadStage.DOWNLOADING, done, total)
+
+        override fun reportLoadDone() = this@MainActivity.finishLoad()
+
         override fun bumpListRequest() {
             requestId++
         }
@@ -1719,6 +1765,11 @@ class MainActivity : AppCompatActivity() {
         override fun sessionReady(provider: SourceProvider) = hasActiveSession(provider)
         override fun playbackAccount(entry: PanEntry) = this@MainActivity.playbackAccount(entry)
 
+        override fun reportLoadProgress(done: Long, total: Long) =
+            this@MainActivity.updateLoad(LoadStage.DOWNLOADING, done, total)
+
+        override fun reportLoadDone() = this@MainActivity.finishLoad()
+
         override fun bumpListRequest() {
             requestId++
         }
@@ -1771,6 +1822,11 @@ class MainActivity : AppCompatActivity() {
         override fun accountVerified() = hasVerifiedAccount()
         override fun sessionReady(provider: SourceProvider) = hasActiveSession(provider)
         override fun playbackAccount(entry: PanEntry) = this@MainActivity.playbackAccount(entry)
+
+        override fun reportLoadProgress(done: Long, total: Long) =
+            this@MainActivity.updateLoad(LoadStage.DOWNLOADING, done, total)
+
+        override fun reportLoadDone() = this@MainActivity.finishLoad()
 
         override fun bumpListRequest() {
             requestId++
