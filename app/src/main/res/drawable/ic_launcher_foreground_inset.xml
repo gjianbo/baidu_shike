@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 把设计图收进居中安全区：foreground 只接受 android:drawable 引用，
+     不能在 <foreground> 里嵌 <inset>（编译能过，但运行时解析不出子元素）。 -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/ic_launcher_foreground"
+    android:inset="16%" />
