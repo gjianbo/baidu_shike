@@ -801,8 +801,18 @@ private fun MainActivity.showHomeUpdates(key: String, source: String) {
                     // ListView 收不到事件，onItemClick 就不会触发 —— 所以点击也交给 cell 自己处理。
                     cell.setOnClickListener {
                         if (!contextCurrent()) return@setOnClickListener
-                        dialog.dismiss()
+                        // 音频/视频要先取播放地址（1~3 秒）。这期间不关弹层，只在副标题给个提示，
+                        // 等播放页真正起来时由播放侧 dismiss —— 否则关掉弹层会露出底层页面，
+                        // 看起来像「点播放跳回首页」。目录/文档/图片没有等待期，照旧立即关闭。
+                        val kind = PanApi.kindOf(entry)
+                        val waitsForPlayer = kind == MediaKind.AUDIO || kind == MediaKind.VIDEO
+                        if (!waitsForPlayer) dialog.dismiss()
                         openEntry(entry, playback, currentPlaybackListKey())
+                        if (waitsForPlayer) {
+                            browseDialogHint?.invoke(
+                                if (kind == MediaKind.AUDIO) "正在获取播放地址…" else "正在获取播放清单…",
+                            )
+                        }
                     }
                     cell.setOnLongClickListener {
                         if (!contextCurrent()) return@setOnLongClickListener true
@@ -820,8 +830,23 @@ private fun MainActivity.showHomeUpdates(key: String, source: String) {
 
     var activeFilter = MediaFilter.ALL
 
+    // 播放提示会临时改写副标题，恢复时要拿回原来的计数文案。
+    var baseSubtitle: CharSequence? = null
+    browseDialogHint = { hint ->
+        if (dialog.isShowing) {
+            if (hint == null) {
+                baseSubtitle?.let { subtitle.text = it }
+                baseSubtitle = null
+            } else {
+                if (baseSubtitle == null) baseSubtitle = subtitle.text
+                subtitle.text = hint
+            }
+        }
+    }
+
     fun render(filter: MediaFilter) {
         activeFilter = filter
+        baseSubtitle = null
         chips.forEach { (kind, chip) -> setTabActive(chip, kind == filter) }
         val shown = entries.filter { filter.includes(PanApi.kindOf(it.first)) }
         playback = shown.map { it.first }
@@ -915,7 +940,12 @@ private fun MainActivity.showBrowseDialog(dialog: Dialog, view: View) {
     browsePageDialog = dialog
     dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
     dialog.setContentView(centeredContent(view))
-    dialog.setOnDismissListener { if (browsePageDialog === dialog) browsePageDialog = null }
+    dialog.setOnDismissListener {
+        if (browsePageDialog === dialog) {
+            browsePageDialog = null
+            browseDialogHint = null
+        }
+    }
     dialog.window?.setBackgroundDrawable(color(R.color.bg).toDrawable())
     dialog.show()
     sizeBrowsePage(dialog)

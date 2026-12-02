@@ -682,6 +682,7 @@ internal fun MainActivity.cancelPendingAudioRequest() {
 
 
 internal fun MainActivity.failAudioRequest(message: String) {
+    browseDialogHint?.invoke(null)
     val showFeedback = pendingAudioRequest?.openPlayer == true && activityVisible && audioPage == null
     pendingQueue = null
     audioPlayToken?.let(AudioPlayRequestGate::cancel)
@@ -1134,6 +1135,8 @@ internal fun MainActivity.showPlayback(player: MediaController) {
     native.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
     (native.parent as ViewGroup).addView(page, FrameLayout.LayoutParams(-1, -1))
     update()
+    // 播放页已经盖在上面，这时才收起「最近更新」这类弹层，避免取址期间露出底层页面。
+    browsePageDialog?.dismiss()
 }
 
 
@@ -1317,8 +1320,10 @@ internal fun MainActivity.startVideo(
             )
             if (!activityVisible) stoppedVideo = videoPage?.snapshot()
             previousPage?.close(keepOrientation = fullscreen)
+            browsePageDialog?.dismiss()
         }.onFailure {
             releaseIdlePreviousPage()
+            browseDialogHint?.invoke(null)
             val error = AlertDialog.Builder(this)
                 .setTitle("无法原生播放")
                 .setMessage((it as? QuarkLoginRequired)?.message

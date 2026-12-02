@@ -241,6 +241,14 @@ class MainActivity : AppCompatActivity() {
     private var pendingUploadTarget: UploadTarget? = null
     internal var collectorSheetDialog: android.app.Dialog? = null
     internal var browsePageDialog: android.app.Dialog? = null
+    /**
+     * 浏览类弹层（最近更新 / 文件库）的提示行回调。
+     *
+     * 点条目播放时弹层不再立刻关闭 —— 取播放地址要 1~3 秒，先关掉会把底层页面露出来，
+     * 看起来就像「点播放跳回首页」。播放页真正打开后由播放侧调用 dismiss 收起。
+     * 传 null 表示恢复原本的副标题；弹层销毁时必须置空，避免持有已关闭的视图。
+     */
+    internal var browseDialogHint: ((String?) -> Unit)? = null
     // 空字符串表示收到了文本分享，但其中没有可识别的视频链接。
     private var pendingSharedVideo: String? = null
     private var pendingSharedFiles: List<Uri> = emptyList()

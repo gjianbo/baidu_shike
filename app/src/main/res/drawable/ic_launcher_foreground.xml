@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Center the 952px reference artwork in the adaptive icon viewport. -->
+    <group
+        android:scaleX="0.0785"
+        android:scaleY="0.0785"
+        android:translateX="16.634"
+        android:translateY="16.634">
+
+        <!-- Cut through both sheets so the play mark shows the background color. -->
+        <path
+            android:fillColor="#838EFD"
+            android:fillType="evenOdd"
+            android:pathData="
+                M 210,167 H 599
+                Q 607,167 612,172 L 683,241
+                Q 689,247 689,257 V 686
+                Q 689,721 654,721 H 199
+                Q 163,721 163,685 V 214
+                Q 163,195 177,181 Q 191,167 210,167 Z
+                M 388,389
+                C 388,379 397,374 406,379
+                L 642,515 C 649,519 650,530 642,534
+                L 406,672 C 397,678 388,672 388,662 Z" />
+
+        <path
+            android:fillColor="#2C2897"
+            android:fillType="evenOdd"
+            android:pathData="
+                M 275,243 H 621
+                Q 627,243 631,247 L 783,391
+                Q 790,398 790,408 V 737
+                Q 790,756 778,768 Q 766,781 747,781 H 270
+                Q 251,781 239,768 Q 227,756 227,738 V 290
+                Q 227,271 241,257 Q 255,243 275,243 Z
+                M 388,389
+                C 388,379 397,374 406,379
+                L 642,515 C 649,519 650,530 642,534
+                L 406,672 C 397,678 388,672 388,662 Z" />
+    </group>
+</vector>
