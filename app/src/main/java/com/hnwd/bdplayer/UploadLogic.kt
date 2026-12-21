@@ -139,7 +139,7 @@ internal object UploadLogic {
     fun parseSession(json: JSONObject): Pair<String, Int> {
         val result = json.optJSONObject("result")
         val token = result?.optString("bdstoken").orEmpty()
-        check(token.isNotBlank()) { "网盘会话未就绪，请重新登录" }
+        check(token.isNotBlank()) { "网盘会话还没就绪，请稍后重试" }
         val vip = result?.optString("is_vip").orEmpty().ifBlank { "0" }
         return token to vipLevel(vip)
     }

@@ -682,7 +682,7 @@ class DownloadActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 .apply { marginStart = dp(11) }
         }
-        main.addView(title(task.name))
+        main.addView(title(ShareNameLogic.shareDisplayName(task.name)))
         val speed = speeds[task.id] ?: 0.0
         val sizeText = if (DownloadLogic.isPlaylistTask(task) && task.bytesTotal <= 0) {
             "转码流"
@@ -759,7 +759,7 @@ class DownloadActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 .apply { marginStart = dp(11) }
         }
-        main.addView(title(task.name))
+        main.addView(title(ShareNameLogic.shareDisplayName(task.name)))
         val detail = listOfNotNull(
             task.sourceLabel,
             DownloadLogic.formatBytes(if (task.bytesTotal > 0) task.bytesTotal else task.sizeBytes),
@@ -835,6 +835,7 @@ class DownloadActivity : AppCompatActivity() {
             DownloadShare.Outcome.LAUNCHED -> Unit
             DownloadShare.Outcome.NOT_READY ->
                 toast(ShareLogic.unavailableMessage(task.state, task.publishing))
+            DownloadShare.Outcome.UNSUPPORTED -> toast("播放副本或临时文件不支持分享")
             DownloadShare.Outcome.NO_TARGET -> toast(ShareLogic.NO_TARGET_MESSAGE)
         }
     }
@@ -886,7 +887,8 @@ class DownloadActivity : AppCompatActivity() {
                             toast(DownloadFileLogic.multiShareMessage(result.shared, result.skipped))
                         }
                     }
-                    DownloadShare.Outcome.NOT_READY -> toast("选中的文件都已不在下载目录，请重新下载")
+                    DownloadShare.Outcome.NOT_READY -> toast("选中的文件暂不支持分享，或已不在下载目录")
+                    DownloadShare.Outcome.UNSUPPORTED -> toast("选中的文件都是播放副本或临时文件，暂不支持分享")
                     DownloadShare.Outcome.NO_TARGET -> toast(ShareLogic.NO_TARGET_MESSAGE)
                 }
             }
@@ -1198,7 +1200,7 @@ class DownloadActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 .apply { marginStart = dp(11) }
         }
-        main.addView(title(task.name))
+        main.addView(title(ShareNameLogic.shareDisplayName(task.name)))
         main.addView(meta(listOf(task.platformLabel, task.providerLabel, task.dir).joinToString(" · ")))
         main.addView(progressBar(task.percent.coerceIn(0, 100), false))
         main.addView(meta("${task.percent.coerceIn(0, 100)}% · ${task.label}"))
@@ -1219,7 +1221,7 @@ class DownloadActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 .apply { marginStart = dp(11) }
         }
-        main.addView(title(task.name))
+        main.addView(title(ShareNameLogic.shareDisplayName(task.name)))
         val detail = listOfNotNull(
             task.platformLabel,
             task.providerLabel,
@@ -1405,34 +1407,11 @@ class DownloadActivity : AppCompatActivity() {
                 .apply { topMargin = dp(9); bottomMargin = dp(6) }
         }
 
-    private fun typeIcon(name: String) = TextView(this).apply {
-        val ext = name.substringAfterLast('.', "").uppercase(Locale.US).take(4).ifEmpty { "文件" }
-        val video = name.substringAfterLast('.', "").lowercase() in setOf("mp4", "m4v", "mov", "mkv", "avi")
-        val audio = name.substringAfterLast('.', "").lowercase() in setOf("mp3", "m4a", "aac", "wav", "flac")
-        val pdf = name.substringAfterLast('.', "").equals("pdf", true)
-        setBackgroundResource(
-            when {
-                video -> R.drawable.bg_fmt_video
-                audio -> R.drawable.bg_fmt_audio
-                pdf -> R.drawable.bg_fmt_pdf
-                else -> R.drawable.bg_fmt_folder
-            },
-        )
-        setTextColor(
-            color(
-                when {
-                    video -> R.color.accentInk
-                    audio -> R.color.ok
-                    pdf -> R.color.pdfInk
-                    else -> R.color.folderInk
-                },
-            ),
-        )
-        text = ext
-        textSize = 9f
-        setTypeface(null, Typeface.BOLD)
-        gravity = Gravity.CENTER
+    private fun typeIcon(name: String) = ImageView(this).apply {
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         layoutParams = LinearLayout.LayoutParams(dp(38), dp(38))
+        setPadding(dp(7), dp(7), dp(7), dp(7))
+        paintMediaIcon(this, mediaKind(name, directory = false), directory = false)
     }
 
     /** primary=false 用于只做页面跳转的次级按钮（如「查看上传」），描边灰字，与真正触发任务的按钮区分。 */

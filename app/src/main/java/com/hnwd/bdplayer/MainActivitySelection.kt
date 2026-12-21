@@ -338,6 +338,11 @@ internal fun MainActivity.openEntry(
     when (kind) {
         MediaKind.DIRECTORY -> {
             rememberFolderPosition()
+            // 用户从群组根手动进入同名目录：这次拿到的 msg_id / fs_id 是最新的，
+            // 顺手把收藏里的旧快照换掉，下一次从收藏进入就不会再报 -3。
+            favorites.replaceByPath(entry)
+            // 用户已经从群组里手动选了一个目录，不管是不是原来那个，失效上下文都到此为止。
+            staleFolder = null
             folders.add(entry)
             transferredOnly = false
             contentScroll.scrollTo(0, 0)

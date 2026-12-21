@@ -156,20 +156,20 @@ internal fun MainActivity.updateNav() {
     })
     val titles = listOf("首页", "网盘", "收藏", "设置")
     val icons = listOf(R.drawable.ic_home, R.drawable.ic_cloud, R.drawable.ic_star, R.drawable.ic_settings)
+    val selectedIcons = listOf(
+        R.drawable.ic_home_selected, R.drawable.ic_cloud_selected,
+        R.drawable.ic_star_filled, R.drawable.ic_settings_selected,
+    )
     navRoots.forEachIndexed { index, root ->
         val on = index == active
         root.isSelected = on
-        root.findViewById<View>(R.id.navIndicator).setBackgroundResource(
-            if (on && navigationLayout != MainNavigationLayout.SIDEBAR) R.drawable.bg_nav_pill_on
-            else R.color.transparent,
-        )
         root.findViewById<ImageView>(R.id.navIcon).apply {
-            setImageResource(icons[index])
+            setImageResource(if (on) selectedIcons[index] else icons[index])
             setColorFilter(color(if (on) R.color.accentInk else R.color.ink3))
         }
         val label = root.findViewById<TextView>(R.id.navLabel)
         label.text = titles[index]
-        label.setTextColor(color(if (on) R.color.ink else R.color.ink3))
+        label.setTextColor(color(if (on) R.color.accentInk else R.color.ink3))
         label.typeface = if (on) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
     }
     shell.findViewById<TextView>(R.id.btnQuarkDrive).apply {

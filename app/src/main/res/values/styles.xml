@@ -7,6 +7,17 @@
         <item name="android:windowActionModeOverlay">true</item>
         <item name="colorPrimary">@color/accent</item>
         <item name="colorOnPrimary">@color/onAccent</item>
+        <item name="colorPrimaryContainer">@color/accentSoft</item>
+        <item name="colorOnPrimaryContainer">@color/accentInk</item>
+        <item name="colorSecondary">@color/accentInk</item>
+        <item name="colorOnSecondary">@color/surface</item>
+        <item name="colorSecondaryContainer">@color/accentSoft</item>
+        <item name="colorOnSecondaryContainer">@color/accentInk</item>
+        <item name="colorTertiary">@color/accentInk</item>
+        <item name="colorOnTertiary">@color/surface</item>
+        <item name="colorTertiaryContainer">@color/accentSoft</item>
+        <item name="colorOnTertiaryContainer">@color/accentInk</item>
+        <item name="colorError">@color/danger</item>
         <item name="colorSurface">@color/surface</item>
         <item name="colorOnSurface">@color/ink</item>
         <item name="colorSurfaceContainer">@color/surface</item>
@@ -16,7 +27,8 @@
         <item name="colorSurfaceContainerLowest">@color/surface</item>
         <item name="colorSurfaceVariant">@color/surface2</item>
         <item name="colorOnSurfaceVariant">@color/ink2</item>
-        <item name="colorOutline">@color/line</item>
+        <item name="colorOutline">@color/line2</item>
+        <item name="colorOutlineVariant">@color/line</item>
     </style>
 
 
@@ -86,12 +98,12 @@
     <!-- PdfViewerFragment 的 ToolBoxView 使用 Material3 属性 -->
     <!-- 目录弹窗跟随暗黑主题：DayNight 才会让 alertDialogTheme / colorSurface 走夜间变体；
          写死 Light 时目录 ListView 的浅色文字会落在白色弹窗上，完全看不清。 -->
-    <style name="PdfReaderTheme" parent="Theme.Material3.DayNight.NoActionBar">
+    <style name="PdfReaderTheme" parent="AppTheme">
         <item name="android:windowBackground">@color/bg</item>
     </style>
 
     <!-- 图片预览固定黑底，避免启动瞬间露出浅色窗口背景 -->
-    <style name="ImageViewerTheme" parent="Theme.Material3.DayNight.NoActionBar">
+    <style name="ImageViewerTheme" parent="AppTheme">
         <item name="android:windowBackground">@android:color/black</item>
     </style>
 </resources>

@@ -128,7 +128,10 @@ private fun MainActivity.renderRecentPage() {
             contentScroll.scrollTo(0, 0)
             refreshRecentPage()
         }
-        setTabActive(chip, filter == recentFilter)
+        val active = filter == recentFilter
+        chip.isSelected = active
+        chip.setBackgroundResource(if (active) R.drawable.bg_recent_filter_on else R.drawable.bg_chip)
+        chip.setTextColor(color(if (active) R.color.onAccent else R.color.ink2))
         chipsRow.addView(chip, LinearLayout.LayoutParams(-2, dp(40)).apply { marginEnd = dp(5) })
     }
     content.addView(HorizontalScrollView(this).apply {
@@ -156,6 +159,9 @@ private fun MainActivity.renderRecentPage() {
                 is RecentUpdateRow.EntryRow -> {
                     val cell = layoutInflater.inflate(R.layout.item_recent_update, card, false)
                     val entry = item.entry
+                    val key = entryKey(entry)
+                    cell.tag = recentLoadRowTag(key)
+                    cell.isActivated = openingLoad?.key == key
                     paintMediaIcon(cell.findViewById(R.id.recentIcon), PanApi.kindOf(entry), entry.directory)
                     cell.findViewById<TextView>(R.id.recentName).text = entry.name
                     // 「新」标识：只标**今天和昨天**这一批，更早的不加；这两天已经听过/看过的不再加。
@@ -191,8 +197,19 @@ private fun MainActivity.renderRecentPage() {
 
     // 已经站在同一个群组文件库的根目录上时，不再给「打开目录」（判定见上方 alreadyThere）。
     if (!alreadyThere) {
-        content.addView(headAction("打开目录") { openRecentSourceRoot() },
-            LinearLayout.LayoutParams(-1, dp(46)).apply { topMargin = dp(12) })
+        val openDirectory = headAction("打开目录") { openRecentSourceRoot() }.apply {
+            setBackgroundResource(R.drawable.bg_recent_open_dir)
+            setTextSize(14f)
+        }
+        content.addView(openDirectory, LinearLayout.LayoutParams(-1, dp(46)).apply { topMargin = dp(12) })
+    }
+}
+
+private fun recentLoadRowTag(key: String) = "recent-load:$key"
+
+internal fun MainActivity.paintRecentLoadRow(key: String?, active: Boolean) {
+    if (screen == Screen.RECENT && key != null) {
+        content.findViewWithTag<View>(recentLoadRowTag(key))?.isActivated = active
     }
 }
 

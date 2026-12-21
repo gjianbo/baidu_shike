@@ -18,7 +18,7 @@ import androidx.core.net.toUri
  */
 internal object DownloadShare {
 
-    enum class Outcome { LAUNCHED, NOT_READY, NO_TARGET }
+    enum class Outcome { LAUNCHED, NOT_READY, NO_TARGET, UNSUPPORTED }
 
     /** 批量分享的结果：[skipped] 是文件已不在（uri 读不到）而被跳过的条数。 */
     data class MultiResult(val outcome: Outcome, val shared: Int = 0, val skipped: Int = 0)
@@ -31,6 +31,11 @@ internal object DownloadShare {
             }.getOrNull()
 
     fun share(context: Context, task: DownloadTask): Outcome {
+        if (ShareLogic.canShare(task.state, task.outputUri, task.downloadId) &&
+            !ShareLogic.isShareableFile(task.name, task.playlistCopy)
+        ) {
+            return Outcome.UNSUPPORTED
+        }
         val file = shareableFile(context, task) ?: return Outcome.NOT_READY
         return launchChooser(context, singleFileIntent(context, file), ShareLogic.CHOOSER_TITLE)
     }
@@ -52,12 +57,14 @@ internal object DownloadShare {
 
     private fun shareableFile(context: Context, task: DownloadTask): ShareableFile? {
         if (!ShareLogic.canShare(task.state, task.outputUri, task.downloadId)) return null
+        if (!ShareLogic.isShareableFile(task.name, task.playlistCopy)) return null
         val uri = uriOf(context, task) ?: return null
         if (!readable(context, uri)) return null
         val type = ShareLogic.typeOf(task.mediaType, task.name) { extension ->
             MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
         }
-        return ShareableFile(uri, type, task.name)
+        // EXTRA_SUBJECT / ClipData label 用清洗名；实际 Downloads 文件名不动。
+        return ShareableFile(uri, type, ShareNameLogic.shareFileName(task.name))
     }
 
     private fun singleFileIntent(context: Context, file: ShareableFile): Intent =

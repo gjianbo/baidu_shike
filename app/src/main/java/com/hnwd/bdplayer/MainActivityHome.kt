@@ -855,11 +855,7 @@ internal fun MainActivity.renderHomeSections(allowUnverified: Boolean = false) {
     recentItems.forEach { item ->
         val isVideo = PanApi.kindOf(item.entry) == MediaKind.VIDEO
         val card = layoutInflater.inflate(R.layout.view_rec_card, resumeList, false)
-        card.findViewById<ImageView>(R.id.recIcon).apply {
-            setImageResource(if (isVideo) R.drawable.ic_video else R.drawable.ic_music)
-            setBackgroundResource(if (isVideo) R.drawable.bg_fmt_video else R.drawable.bg_fmt_audio)
-            setColorFilter(color(R.color.accentInk))
-        }
+        paintMediaIcon(card.findViewById(R.id.recIcon), PanApi.kindOf(item.entry), directory = false)
         val name = card.findViewById<TextView>(R.id.recName)
         name.text = item.entry.name
         card.findViewById<TextView>(R.id.recMeta).text = when {

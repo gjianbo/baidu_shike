@@ -273,8 +273,12 @@ class MainActivity : AppCompatActivity() {
     private var pendingClipboardConfirmation = false
     private val attemptedClipboardLinks = mutableSetOf<String>()
     private var shareUiResumed = false
-    private var shareAccountChecked = false
-    private val shareAccountTimeout = Runnable { openPendingSharedVideo(waitForAccount = false) }
+    internal var shareAccountChecked = false
+    /** 账号校验未收敛时排队的动作，probeAccount 结束后执行一次。 */
+    private val pendingAccountActions = mutableListOf<() -> Unit>()
+    private var shareAccountWaitExtended = false
+    private var shareAccountWaitPrompt: AlertDialog? = null
+    private val shareAccountTimeout = Runnable { onShareAccountWaitTimeout() }
     private val clipboardCheck = Runnable { checkClipboardForSharedVideo() }
     private val uploadLauncher =
         registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -389,6 +393,11 @@ class MainActivity : AppCompatActivity() {
     internal var favoritesOriginAddressBook = false
     /** 收藏目录在当前面包屑中的深度，从这一层再返回会回到收藏列表。 */
     internal var favoriteFolderRootDepth: Int? = null
+    /**
+     * shareinfo 返回 -3 的群组目录。保留它是为了让「去群组重新定位」知道要找哪个 path，
+     * 并在群组根里找到/找不到时给出对应提示；用户手动进入或移除收藏后清空。
+     */
+    internal var staleFolder: PanEntry? = null
     internal var homeSourceLibraryOpen = false
     internal var favoritesScrollY = 0
     internal var addressBookOpen = false
@@ -898,6 +907,10 @@ class MainActivity : AppCompatActivity() {
         val items = List(clip?.itemCount ?: 0) { clip?.getItemAt(it) }.filterNotNull()
         val uris = (extraUris + items.mapNotNull { it.uri }).distinct()
         val isTextShare = action == Intent.ACTION_SEND && intent.type.orEmpty().startsWith("text/", ignoreCase = true)
+        // 新分享进来时收起上一条的重试提示，避免提示还指着旧链接。
+        shareAccountWaitPrompt?.dismiss()
+        shareAccountWaitPrompt = null
+        shareAccountWaitExtended = false
         clearSharedFileDraft()
         if (uris.isNotEmpty() || !isTextShare) {
             pendingSharedVideo = null
@@ -947,6 +960,8 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton("不用了") { _, _ -> SharedLinkPrompt.markPrompted(this, url) }
             .setOnCancelListener { SharedLinkPrompt.markPrompted(this, url) }
             .setPositiveButton("分享下载") { _, _ ->
+                shareAccountWaitPrompt?.dismiss()
+                shareAccountWaitExtended = false
                 pendingClipboardConfirmation = true
                 pendingSharedVideo = url
                 openPendingSharedVideo()
@@ -956,7 +971,88 @@ class MainActivity : AppCompatActivity() {
 
     internal fun onShareAccountChecked() {
         shareAccountChecked = true
+        shareAccountWaitExtended = false
+        flushPendingAccountActions()
         openPendingSharedVideo()
+    }
+
+    /** 账号校验是否仍在路上：probe 未发起或未收敛都算。 */
+    internal fun isAccountCheckPending(): Boolean = checkingAccount || !shareAccountChecked
+
+    /**
+     * 账号校验未收敛时先排队，返回 true 表示调用方应放弃本次动作。
+     * 队列在 [onShareAccountChecked] 里执行一次，执行方自己重新判门禁。
+     */
+    internal fun deferUntilAccountChecked(action: () -> Unit): Boolean {
+        if (!isAccountCheckPending()) return false
+        pendingAccountActions += action
+        // probeAccount 还没发起时主动补一次，避免队列一直没人处理。
+        if (!checkingAccount && ready) verifyAndRefresh()
+        return true
+    }
+
+    private fun flushPendingAccountActions() {
+        if (pendingAccountActions.isEmpty()) return
+        val actions = pendingAccountActions.toList()
+        pendingAccountActions.clear()
+        actions.forEach { action ->
+            runCatching(action).onFailure { logCollectorFailure("账号校验后继续分享下载失败", it) }
+        }
+    }
+
+    /** 等待账号校验超时：仍在校验就再等一轮，否则把链接留给用户重试。 */
+    private fun onShareAccountWaitTimeout() {
+        if (!shareUiResumed || isFinishing || isDestroyed) return
+        if (pendingSharedFiles.isNotEmpty()) {
+            openPendingSharedVideo(waitForAccount = false)
+            return
+        }
+        val url = pendingSharedVideo ?: return
+        when (CollectorAccountLogic.waitOutcome(collectorAccountGate(), shareAccountWaitExtended)) {
+            CollectorWaitAction.OPEN -> openPendingSharedVideo(waitForAccount = false)
+            CollectorWaitAction.EXTEND -> {
+                shareAccountWaitExtended = true
+                shell.postDelayed(shareAccountTimeout, SHARE_ACCOUNT_WAIT_MS)
+            }
+            CollectorWaitAction.PROMPT -> {
+                if (promptShareAccountRetry(url)) {
+                    dropPendingSharedVideo()
+                }
+            }
+        }
+    }
+
+    /** 放弃这条待处理分享，同时记住剪贴板提示过，避免回到前台再问一遍。 */
+    private fun dropPendingSharedVideo() {
+        val url = pendingSharedVideo
+        if (url != null && pendingClipboardConfirmation) {
+            attemptedClipboardLinks.add(url)
+            SharedLinkPrompt.markPrompted(this, url)
+        }
+        pendingSharedVideo = null
+        pendingClipboardConfirmation = false
+    }
+
+    /** 账号校验没给出可用账号时提示一次，链接保留在「重试」按钮里。 */
+    private fun promptShareAccountRetry(url: String, missingAccount: Boolean = false): Boolean {
+        val showing = shareAccountWaitPrompt
+        if (showing != null && showing.isShowing) return true
+        if (!shareUiResumed || isFinishing || isDestroyed || url.isEmpty()) return false
+        shareAccountWaitPrompt = AlertDialog.Builder(this)
+            .setTitle(if (missingAccount) "网盘还没登录" else "暂时无法确认网盘登录状态")
+            .setMessage(
+                if (missingAccount) "分享链接还留着。登录百度或夸克网盘后点「重试」就能继续。"
+                else "网盘登录状态暂时没法确认。点「重试」会保留这条链接再确认一次，也可以稍后重新分享。",
+            )
+            .setNegativeButton("知道了", null)
+            .setPositiveButton("重试") { _, _ ->
+                pendingSharedVideo = url
+                shareAccountWaitExtended = false
+                verifyAndRefresh()
+            }
+            .setOnDismissListener { shareAccountWaitPrompt = null }
+            .show()
+        return true
     }
 
     private fun hasSharedFilePermission(uri: Uri): Boolean =
@@ -978,11 +1074,8 @@ class MainActivity : AppCompatActivity() {
         shell.removeCallbacks(shareAccountTimeout)
         if (pendingSharedFiles.isNotEmpty()) {
             if (sharedUploadDialog?.isShowing == true) return
-            if (waitForAccount && (!shareAccountChecked || checkingAccount) &&
-                !hasActiveSession(SourceProvider.BAIDU) &&
-                (sharedUploadTarget?.provider == SourceProvider.BAIDU || !hasActiveSession(SourceProvider.QUARK))
-            ) {
-                shell.postDelayed(shareAccountTimeout, 12_000L)
+            if (waitForAccount && collectorAccountGate() == CollectorAccountGate.CHECKING) {
+                shell.postDelayed(shareAccountTimeout, SHARE_ACCOUNT_WAIT_MS)
                 return
             }
             val sources = pendingSharedFiles
@@ -1006,11 +1099,18 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val url = pendingSharedVideo ?: return
-        if (url.isNotEmpty() && waitForAccount && (!shareAccountChecked || checkingAccount) &&
-            CollectorTargetStore.defaultProvider(SettingsHostAdapter()) == SourceProvider.BAIDU && !hasVerifiedAccount()
-        ) {
-            shell.postDelayed(shareAccountTimeout, 12_000L)
-            return
+        if (url.isNotEmpty() && waitForAccount) {
+            when (collectorAccountGate()) {
+                CollectorAccountGate.CHECKING -> {
+                    shell.postDelayed(shareAccountTimeout, SHARE_ACCOUNT_WAIT_MS)
+                    return
+                }
+                CollectorAccountGate.MISSING -> {
+                    if (promptShareAccountRetry(url, missingAccount = true)) dropPendingSharedVideo()
+                    return
+                }
+                CollectorAccountGate.READY -> Unit
+            }
         }
         val fromClipboard = pendingClipboardConfirmation
         pendingClipboardConfirmation = false
@@ -1257,6 +1357,9 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         clearSharedFileDraft()
+        pendingAccountActions.clear()
+        shareAccountWaitPrompt?.dismiss()
+        shareAccountWaitPrompt = null
         collectorSheetDialog?.dismiss()
         uploadObserver?.let { UploadCenter.removeListener(it) }
         uploadObserver = null
@@ -2029,7 +2132,10 @@ class MainActivity : AppCompatActivity() {
                 android.util.Log.i("ShikeUpload", state.message)
                 if (!isFinishing && !isDestroyed) {
                     toast(state.message)
-                    if (state.completed > 0) refresh()
+                    // 夸克把上传结果落库到列表有秒级延迟，和新建/移动一样需要补刷一次。
+                    if (state.completed > 0) {
+                        if (diskProvider == SourceProvider.QUARK) refreshAfterQuarkWrite() else refresh()
+                    }
                 }
             }
         }
@@ -2198,6 +2304,8 @@ class MainActivity : AppCompatActivity() {
         private const val STATE_SHARED_UPLOAD_TARGET = "shared_upload_target"
         /** 「待确认删除」登记的有效期：超过后以服务端列表为准，避免文件被永久隐藏。 */
         const val PENDING_DELETE_TTL_MS = 30_000L
+        /** 分享进来后等网盘账号校验的上限，超时后提示重试而不是硬开下载页。 */
+        internal const val SHARE_ACCOUNT_WAIT_MS = 12_000L
     }
 }
 

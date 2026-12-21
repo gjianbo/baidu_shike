@@ -88,11 +88,19 @@ internal class PanUploader(context: Context, private val session: TransferSessio
         val request = Request.Builder()
             .url("https://pan.baidu.com/api/gettemplatevariable?$COMMON&fields=$fields")
             .get().common().build()
-        val json = execute(request)
-        TransferSession.requireAccount(
-            SourceProvider.BAIDU, expectedAccount, json.optJSONObject("result")?.optString("uk").orEmpty(),
-        )
-        return UploadLogic.parseSession(json)
+        var failure: IllegalStateException? = null
+        for (attempt in 0 until BaiduTokenLogic.ATTEMPTS) {
+            val json = execute(request)
+            TransferSession.requireAccount(
+                SourceProvider.BAIDU, expectedAccount, json.optJSONObject("result")?.optString("uk").orEmpty(),
+            )
+            val parsed = runCatching { UploadLogic.parseSession(json) }
+            parsed.getOrNull()?.let { return it }
+            failure = parsed.exceptionOrNull() as? IllegalStateException
+            if (cancelled || !BaiduTokenLogic.hasAttemptLeft(attempt)) break
+            Thread.sleep(BaiduTokenLogic.nextDelayMs(attempt))
+        }
+        throw failure ?: IllegalStateException("网盘会话还没就绪，请稍后重试")
     }
 
     /** 动态上传域名；实测返回 host=c.pcs.baidu.com，每次可能不同。 */

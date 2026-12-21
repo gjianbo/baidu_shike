@@ -119,7 +119,7 @@ internal class DiskMutationSection(private val host: DiskMutationHost) {
             host.say("请先登录百度网盘")
             return
         }
-        host.withBdstoken(onReady = { token -> block(token) }, onFailure = { host.say("网盘会话未就绪，请刷新重试") })
+        host.withBdstoken(onReady = { token -> block(token) }, onFailure = { host.say("网盘会话还没就绪，请稍后重试") })
     }
 
     /**
@@ -542,7 +542,7 @@ internal class DiskMutationSection(private val host: DiskMutationHost) {
         val start = if (host.onDiskScreen()) host.diskDir() else "/"
         host.withBdstoken(
             onReady = { token -> showTransferFolderPage(title, token, start, blocked, onPick) },
-            onFailure = { host.say("网盘会话未就绪，请刷新重试") },
+            onFailure = { host.say("网盘会话还没就绪，请稍后重试") },
         )
     }
 
@@ -837,7 +837,7 @@ internal class DiskMutationSection(private val host: DiskMutationHost) {
         val start = if (host.onDiskScreen()) host.diskDir() else "/"
         host.withBdstoken(
             onReady = { token -> showFolderPickerDialog(title, token, blocked, start, onPick) },
-            onFailure = { host.say("网盘会话未就绪，请刷新重试") },
+            onFailure = { host.say("网盘会话还没就绪，请稍后重试") },
         )
     }
 

@@ -115,8 +115,10 @@ internal fun MainActivity.showSharedFileUpload(
         ) { picked, path, fid ->
             if (!dialog.isShowing) return@openCollectorFolderPicker
             target = picked.copy(
-                subDir = VideoCollectorLogic.collectorRelativeDir(picked.rootDir, path).orEmpty(),
-                subFolderId = fid,
+                rootDir = path,
+                rootFolderId = if (picked.provider == SourceProvider.QUARK) fid else "",
+                subDir = "",
+                subFolderId = "",
             )
             renderFolder()
         }

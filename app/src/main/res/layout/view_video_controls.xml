@@ -37,8 +37,8 @@
             android:layout_weight="1"
             app:bar_height="3dp"
             app:buffered_color="#70FFFFFF"
-            app:played_color="#BFC6FF"
-            app:scrubber_color="#BFC6FF"
+            app:played_color="@color/videoOverlayAccent"
+            app:scrubber_color="@color/videoOverlayAccent"
             app:scrubber_enabled_size="10dp"
             app:unplayed_color="#45FFFFFF" />
 

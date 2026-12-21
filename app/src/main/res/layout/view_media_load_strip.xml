@@ -5,6 +5,7 @@
   不会压住「打开目录」、迷你播放条和 FAB。
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/loadStripRoot"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
@@ -18,7 +19,7 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@drawable/bg_rec_card"
+        android:background="@drawable/bg_load_strip"
         android:orientation="vertical"
         android:paddingStart="12dp"
         android:paddingTop="10dp"
@@ -31,12 +32,12 @@
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
-            <ProgressBar
-                android:id="@+id/loadStripIndicator"
-                android:layout_width="16dp"
-                android:layout_height="16dp"
+            <ImageView
+                android:id="@+id/loadStripStageIcon"
+                android:layout_width="24dp"
+                android:layout_height="24dp"
                 android:importantForAccessibility="no"
-                android:indeterminateTint="@color/accent" />
+                app:tint="@color/taskTitle" />
 
             <LinearLayout
                 android:layout_width="0dp"
@@ -49,11 +50,11 @@
                     android:id="@+id/loadStripTitle"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:ellipsize="middle"
-                    android:maxLines="1"
-                    android:singleLine="true"
-                    android:textColor="@color/ink"
-                    android:textSize="12.5sp"
+                    android:accessibilityLiveRegion="polite"
+                    android:ellipsize="end"
+                    android:maxLines="2"
+                    android:textColor="@color/taskTitle"
+                    android:textSize="14sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -61,36 +62,38 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:accessibilityLiveRegion="polite"
-                    android:ellipsize="end"
+                    android:ellipsize="middle"
                     android:maxLines="1"
-                    android:textColor="@color/accentInk"
-                    android:textSize="11sp" />
+                    android:singleLine="true"
+                    android:textColor="@color/taskDetail"
+                    android:textSize="12sp" />
             </LinearLayout>
 
             <TextView
                 android:id="@+id/loadStripCancel"
                 android:layout_width="wrap_content"
-                android:layout_height="40dp"
+                android:layout_height="48dp"
                 android:background="?attr/selectableItemBackground"
                 android:gravity="center"
-                android:minWidth="44dp"
+                android:minWidth="48dp"
                 android:paddingStart="10dp"
                 android:paddingEnd="2dp"
                 android:text="取消"
-                android:textColor="@color/ink3"
-                android:textSize="12sp" />
+                android:textColor="@color/taskTitle"
+                android:textSize="13sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
-        <ProgressBar
+        <com.google.android.material.progressindicator.LinearProgressIndicator
             android:id="@+id/loadStripBar"
-            style="?android:attr/progressBarStyleHorizontal"
             android:layout_width="match_parent"
-            android:layout_height="3dp"
-            android:layout_marginTop="8dp"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:importantForAccessibility="no"
             android:max="100"
-            android:progressBackgroundTint="@color/line"
-            android:progressTint="@color/accent"
-            android:visibility="gone" />
+            app:indicatorColor="@color/taskProgress"
+            app:trackColor="@color/taskTrack"
+            app:trackCornerRadius="2dp"
+            app:trackThickness="4dp" />
     </LinearLayout>
 </LinearLayout>

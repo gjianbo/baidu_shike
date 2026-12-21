@@ -206,7 +206,7 @@ class VideoCollectorLogicTest {
         assertEquals("分享标题", VideoCollectorLogic.collectorFileName("", "分享标题"))
         assertEquals("视频", VideoCollectorLogic.collectorFileName(null, null))
         val long = "标题".repeat(100)
-        assertEquals(60, VideoCollectorLogic.collectorFileName(null, long).length)
+        assertEquals(ShareNameLogic.MAX_BASE, VideoCollectorLogic.collectorFileName(null, long).length)
         val cleaned = VideoCollectorLogic.collectorFileName("a/b:c", null)
         assertFalse(cleaned.contains("/"))
         assertFalse(cleaned.contains(":"))

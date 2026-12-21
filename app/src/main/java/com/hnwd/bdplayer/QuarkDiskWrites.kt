@@ -166,7 +166,7 @@ internal class QuarkDiskWrites(private val host: DiskMutationHost) {
         host.invalidateDiskCaches()
         if (host.onDiskScreen()) {
             host.resetCourseList()
-            host.reloadPage()
+            ui.refreshAfterQuarkWrite()
         }
         host.say(message)
     }

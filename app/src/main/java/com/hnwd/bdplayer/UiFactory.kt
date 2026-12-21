@@ -132,31 +132,34 @@ internal fun Activity.paintFavorite(icon: ImageView, starred: Boolean) {
 
 /** 列表行的格式图标：按媒体类别换图标、底色与着色。 */
 internal fun Activity.paintMediaIcon(icon: ImageView, kind: MediaKind, directory: Boolean) {
+    icon.clearColorFilter()
     when (kind) {
         MediaKind.AUDIO -> {
             icon.setImageResource(R.drawable.ic_music)
             icon.setBackgroundResource(R.drawable.bg_fmt_audio)
-            icon.setColorFilter(color(R.color.accentInk))
         }
         MediaKind.VIDEO -> {
             icon.setImageResource(R.drawable.ic_video)
             icon.setBackgroundResource(R.drawable.bg_fmt_video)
-            icon.setColorFilter(color(R.color.accentInk))
         }
         MediaKind.IMAGE -> {
             icon.setImageResource(R.drawable.ic_image)
             icon.setBackgroundResource(R.drawable.bg_fmt_image)
             icon.setColorFilter(color(R.color.ok))
         }
-        MediaKind.PDF, MediaKind.DOCUMENT, MediaKind.TEXT -> {
+        MediaKind.PDF -> {
+            icon.setImageResource(R.drawable.ic_pdf)
+            icon.setBackgroundResource(R.drawable.bg_fmt_pdf)
+        }
+        MediaKind.DOCUMENT, MediaKind.TEXT -> {
             icon.setImageResource(R.drawable.ic_file)
             icon.setBackgroundResource(R.drawable.bg_fmt_pdf)
             icon.setColorFilter(color(R.color.pdfInk))
         }
         else -> {
-            icon.setImageResource(if (directory) R.drawable.ic_folder else R.drawable.ic_file)
+            icon.setImageResource(if (directory) R.drawable.ic_folder_media else R.drawable.ic_file)
             icon.setBackgroundResource(R.drawable.bg_fmt_folder)
-            icon.setColorFilter(color(R.color.folderInk))
+            if (!directory) icon.setColorFilter(color(R.color.folderInk))
         }
     }
 }

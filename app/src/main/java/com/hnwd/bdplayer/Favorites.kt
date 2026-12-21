@@ -49,6 +49,30 @@ internal class Favorites(private val preferences: SharedPreferences) {
         return removed
     }
 
+    /**
+     * 群组目录更新后，用新引用替换同 gid + path 的旧快照。
+     *
+     * 收藏存的是加星时的 msg_id / fs_id；群主重发目录后旧引用会失效（shareinfo 返回 -3）。
+     * 用户手动从群组重新进入一次，就用这次的新引用把收藏修好，下次不再报错。
+     * 只按 path 精确匹配，不按文件名猜；返回替换条数。
+     */
+    fun replaceByPath(fresh: PanEntry): Int {
+        if (!fresh.directory || fresh.isDisk || fresh.provider != SourceProvider.BAIDU) return 0
+        val items = all().toMutableList()
+        var replaced = 0
+        for (index in items.indices) {
+            val old = items[index]
+            if (old.directory && rawSourceId(old.gid) == rawSourceId(fresh.gid) &&
+                sameFolderPath(old.path, fresh.path) && !same(old, fresh)
+            ) {
+                items[index] = fresh
+                replaced++
+            }
+        }
+        if (replaced > 0) save(items)
+        return replaced
+    }
+
     private fun save(items: List<PanEntry>) {
         val data = JSONArray()
         items.forEach {

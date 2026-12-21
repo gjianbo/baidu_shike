@@ -125,7 +125,7 @@ internal object DownloadFileLogic {
 
     /** 批量分享的结果文案：被跳过的条数要让用户看见。 */
     fun multiShareMessage(shared: Int, skipped: Int): String =
-        if (skipped > 0) "已分享 $shared 个文件，$skipped 个文件已不在" else "已分享 $shared 个文件"
+        if (skipped > 0) "已分享 $shared 个文件，$skipped 个文件无法分享" else "已分享 $shared 个文件"
 
     /** 文件信息面板：名称 / 大小 / 位置 / 完成时间 / 来源 / 类型，一行一项。 */
     fun infoText(

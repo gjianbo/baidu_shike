@@ -130,6 +130,17 @@ internal fun MainActivity.collectorCanUse(provider: SourceProvider): Boolean = w
     SourceProvider.QUARK -> QuarkPersonalDrive.openSession() != null
 }
 
+/** 分享下载用的账号门禁：校验还在跑时不开下载页，也不算账号失效。 */
+internal fun MainActivity.collectorAccountGate(provider: SourceProvider? = null): CollectorAccountGate {
+    val target = provider ?: CollectorTargetStore.defaultProvider(SettingsHostAdapter())
+    val usable = runCatching {
+        collectorCanUse(target) && collectorAccount(target).isNotEmpty()
+    }.getOrDefault(false)
+    // 百度侧要等 WebView 就绪与账号校验；夸克的登录态直接读 Cookie，不参与这轮等待。
+    val pending = target == SourceProvider.BAIDU && (isAccountCheckPending() || !ready)
+    return CollectorAccountLogic.gate(pending, usable)
+}
+
 internal fun MainActivity.collectorUploadTargets(
     host: CollectorPreferencesHost,
 ): Map<SourceProvider, CollectorTarget> = SourceProvider.entries.mapNotNull { provider ->
@@ -208,7 +219,11 @@ internal fun MainActivity.showCollectorSheet(sharedUrl: String? = null): Boolean
     fun refreshFolder() {
         val path = VideoCollectorLogic.collectorBaiduDir(target.rootDir, target.subDir)
         folderTitle.text = path.ifBlank { "/" }
-        folderSub.text = if (target.subDir.isBlank()) "默认" else "本次子目录"
+        // 用户在目录树里换过位置后 rootDir 就不再等于持久化的默认根，别继续标“默认”。
+        val saved = CollectorTargetStore.load(host, target.accountId)
+        folderSub.text =
+            if (target.provider == saved.provider && target.subDir.isBlank() && path == saved.rootDir)
+                "默认" else "本次选择"
     }
     fun refreshSupportedPlatforms() {
         val config = ForwardServerStore.load(ctx)
@@ -301,9 +316,14 @@ internal fun MainActivity.showCollectorSheet(sharedUrl: String? = null): Boolean
             onTrail = { if (dialog.isShowing) folderTrail = it },
         ) { picked, path, fid ->
             if (!dialog.isShowing) return@openCollectorFolderPicker
-            val relative = VideoCollectorLogic.collectorRelativeDir(picked.rootDir, path)
-                ?: return@openCollectorFolderPicker
-            target = picked.copy(subDir = relative, subFolderId = if (relative.isEmpty()) "" else fid)
+            // 选中的目录就是本次保存位置：直接改写 rootDir，而不是要求它必须是
+            // “默认根”的子目录。否则用户在网盘别处选的目录会被静默丢弃。
+            target = picked.copy(
+                rootDir = path,
+                rootFolderId = if (picked.provider == SourceProvider.QUARK) fid else "",
+                subDir = "",
+                subFolderId = "",
+            )
             refreshTarget()
             refreshFolder()
         }
@@ -311,6 +331,54 @@ internal fun MainActivity.showCollectorSheet(sharedUrl: String? = null): Boolean
 
     close.setOnClickListener { dialog.dismiss() }
     cancel.setOnClickListener { dialog.dismiss() }
+
+    fun startCollector(parsed: VideoCollectorLogic.Parsed) {
+        val account = runCatching { collectorAccount(target.provider) }.getOrDefault("")
+        val finalTarget = target.copy(accountId = account)
+        try {
+            CollectorForegroundService.start(
+                ctx, parsed.canonicalUrl, parsed.platform.name, finalTarget,
+                keepBox.isChecked, nameInput.text?.toString().orEmpty(),
+            )
+        } catch (error: Exception) {
+            toast("无法启动分享下载：${collectorError(error)}")
+            return
+        }
+        dialog.dismiss()
+        val snackbar = com.google.android.material.snackbar.Snackbar.make(
+            shell, "已开始分享下载，可在传输中心查看进度", com.google.android.material.snackbar.Snackbar.LENGTH_LONG,
+        )
+        // 底栏在根布局的最后绘制；把 Snackbar 锚到它上方，避免操作按钮被底栏吞掉点击。
+        snackbar.setAnchorView(findViewById(R.id.tabBar))
+        snackbar.setAction("查看进度") { openCollectorDownloads() }
+        snackbar.show()
+    }
+
+    /** 每次点「开始」都重新过一遍账号门禁：校验中就排队，确认后自动继续。 */
+    fun tryStartCollect(parsed: VideoCollectorLogic.Parsed) {
+        val current = runCatching { collectorAccount(target.provider) }.getOrDefault("")
+        val gate = ctx.collectorAccountGate(target.provider)
+        when (CollectorAccountLogic.startOutcome(gate, target.accountId, current)) {
+            CollectorStartOutcome.WAIT -> {
+                val queued = ctx.deferUntilAccountChecked {
+                    start.isEnabled = true
+                    start.alpha = 1f
+                    val retry = VideoCollectorLogic.parse(linkInput.text?.toString().orEmpty())
+                    if (dialog.isShowing && retry != null) tryStartCollect(retry)
+                }
+                // 排队期间锁住按钮：连点会排进多个动作，账号确认后重复建单。
+                if (queued) {
+                    start.isEnabled = false
+                    start.alpha = 0.55f
+                }
+                toast(if (queued) "正在确认网盘登录状态，确认后自动开始" else "网盘账号还没就绪，请登录后重试")
+            }
+            CollectorStartOutcome.ACCOUNT_CHANGED -> toast("网盘账号已切换，请重新打开分享下载")
+            CollectorStartOutcome.LOGIN_REQUIRED -> toast("网盘账号还没就绪，请登录后重试")
+            CollectorStartOutcome.PROCEED -> startCollector(parsed)
+        }
+    }
+
     start.setOnClickListener {
         val parsed = VideoCollectorLogic.parse(linkInput.text?.toString().orEmpty())
         if (parsed == null) {
@@ -321,29 +389,7 @@ internal fun MainActivity.showCollectorSheet(sharedUrl: String? = null): Boolean
             toast(reason)
             return@setOnClickListener
         }
-        val account = runCatching { collectorAccount(target.provider) }.getOrDefault("")
-        if (account.isBlank() || account != target.accountId || !collectorCanUse(target.provider)) {
-            toast("网盘账号已变更或失效，请重新打开分享下载")
-            return@setOnClickListener
-        }
-        val finalTarget = target.copy(accountId = account)
-        try {
-            CollectorForegroundService.start(
-                ctx, parsed.canonicalUrl, parsed.platform.name, finalTarget,
-                keepBox.isChecked, nameInput.text?.toString().orEmpty(),
-            )
-        } catch (error: Exception) {
-            toast("无法启动分享下载：${collectorError(error)}")
-            return@setOnClickListener
-        }
-        dialog.dismiss()
-        val snackbar = com.google.android.material.snackbar.Snackbar.make(
-            shell, "已开始分享下载，可在传输中心查看进度", com.google.android.material.snackbar.Snackbar.LENGTH_LONG,
-        )
-        // 底栏在根布局的最后绘制；把 Snackbar 锚到它上方，避免操作按钮被底栏吞掉点击。
-        snackbar.setAnchorView(findViewById(R.id.tabBar))
-        snackbar.setAction("查看进度") { openCollectorDownloads() }
-        snackbar.show()
+        tryStartCollect(parsed)
     }
 
     existing?.dismiss()
@@ -493,14 +539,25 @@ internal fun Activity.openCollectorFolderPicker(
         phoneHeightFraction = 0.9f, phoneMaxHeightDp = 740, centerOnWide = true,
     )
     var revision = 0
+    // 列表读取失败时目录本身往往仍可写（新建只看父目录、保存只看这一层路径），
+    // 所以把“能不能读”和“能不能写”分开；否则一旦列表报错，新建按钮就一起变灰，
+    // 用户会被锁死在这个界面里，只能去网盘 App 里新建。
+    var listingFailed = false
+    // 新建成功但服务端列表还没刷新（夸克 file/sort 有秒级缓存）时，先把这一行挂在列表顶部。
+    // 必须连父路径一起记住：否则刷新失败后用户退回上一层/切了网盘，
+    // 这条记录会被插到别的层级里，点进去只会提示“无效的子目录”。
+    var pendingNew: Triple<String, String, String>? = null
+    var pendingNewParent: String? = null
+    var pendingNewProvider: SourceProvider? = null
     fun select(path: String, fid: String) {
         if (runCatching { currentAccount(target.provider) }.getOrNull() != target.accountId) {
             toast("网盘账号已变更，请重新打开目录选择")
             dialog.dismiss()
             return
         }
-        if (VideoCollectorLogic.collectorRelativeDir(target.rootDir, path) == null ||
-            (target.provider == SourceProvider.QUARK && fid.isBlank())) {
+        // 不再要求选中目录必须落在“默认上传根目录”之下：整棵树都能浏览，
+        // 选哪一层就把哪一层当成本次的保存位置（由调用方改写 rootDir）。
+        if (path.isBlank() || (target.provider == SourceProvider.QUARK && fid.isBlank())) {
             toast("无法确认目录，请刷新重试")
             return
         }
@@ -508,13 +565,31 @@ internal fun Activity.openCollectorFolderPicker(
         onTrail(stack)
         onPick(target, path, fid)
     }
+    /** 网盘根：百度按路径定位，夸克按 fid（ROOT 为 "0"）。 */
+    fun providerRoot(): Pair<String, String> = when (target.provider) {
+        SourceProvider.BAIDU -> "/" to ""
+        SourceProvider.QUARK -> "/" to QuarkPersonalDrive.ROOT
+    }
+    /** 当前层之上还有可去的地方：栈里有父级，或脚下不是网盘根。 */
+    fun canGoUp(): Boolean = stack.size > 1 || stack.last() != providerRoot()
+    fun paintUpLabel() {
+        up.text = when {
+            stack.size > 1 -> "返回上一级"
+            canGoUp() -> "回到网盘根目录"
+            else -> "已在网盘根目录"
+        }
+    }
     fun setFolderControls(enabled: Boolean) {
-        up.isEnabled = enabled && stack.size > 1
+        // 默认上传根目录不能变成死胡同：栈里没父级时仍允许退回网盘根，
+        // 否则根目录一旦是空的，用户在整个选择器里就再也看不到任何目录。
+        up.isEnabled = enabled && canGoUp()
         up.alpha = if (up.isEnabled) 1f else 0.45f
-        confirm.isEnabled = enabled && hasLoaded
-        create.isEnabled = enabled && hasLoaded
+        val writable = hasLoaded || listingFailed
+        confirm.isEnabled = enabled && writable
+        create.isEnabled = enabled && writable
         create.alpha = if (create.isEnabled) 1f else 0.55f
         list.isEnabled = enabled && hasLoaded
+        paintUpLabel()
     }
     fun render(next: List<Pair<String, String>> = stack) {
         val version = ++revision
@@ -527,24 +602,46 @@ internal fun Activity.openCollectorFolderPicker(
         }
         status.text = "正在读取目录…"
         status.setOnClickListener(null)
+        listingFailed = false
         setFolderControls(false)
         AppIo.execute {
             val result = runCatching { collectorListDirs(provider, path, fid) }
             ctx.runOnUiThread {
                 if (!dialog.isShowing || version != revision) return@runOnUiThread
                 result.onFailure {
-                    status.text = "读取失败：${collectorError(it)}\n点此重试"
+                    listingFailed = true
+                    // 读取失败也要把“人在哪一层”落到 stack / pathLabel 上：
+                    // 否则 up 会按上一层的栈判断（下钻失败后反被置灰、退不回去），
+                    // confirm 也会拿上一层的路径去保存。
+                    stack = next
+                    pathLabel.text = "当前位置：$path"
+                    status.text = "读取失败：${collectorError(it)}\n点此重试，或直接新建文件夹"
                     status.setOnClickListener { render(next) }
                     setFolderControls(true)
-                    if (!hasLoaded && next != stack) {
-                        up.isEnabled = true
-                        up.alpha = 1f
-                    }
-                }.onSuccess { rows ->
+                }.onSuccess { listed ->
+                    listingFailed = false
                     stack = next
                     hasLoaded = true
                     pathLabel.text = "当前位置：$path"
-                    status.text = if (rows.isEmpty()) "这里还没有子目录" else "点目录进入，再确认保存位置"
+                    // 刚新建的目录如果没在服务端列表里出现（缓存），先补在首位，
+                    // 免得用户以为“建了但没显示”，跑去网盘 App 里重复新建。
+                    // 只在父路径对得上时才补，避免串层。
+                    val created = pendingNew.takeIf {
+                        pendingNewParent == path && pendingNewProvider == target.provider
+                    }
+                    pendingNew = null
+                    pendingNewParent = null
+                    pendingNewProvider = null
+                    val rows = if (created != null && listed.none { it.second == created.second }) {
+                        listOf(created) + listed
+                    } else {
+                        listed
+                    }
+                    status.text = when {
+                        rows.isNotEmpty() -> "点目录进入，再确认保存位置"
+                        canGoUp() -> "这里还没有子目录，可返回上一级或新建文件夹"
+                        else -> "网盘根目录下还没有文件夹"
+                    }
                     list.adapter = ArrayAdapter(ctx, android.R.layout.simple_list_item_1, rows.map { it.first })
                     list.setOnItemClickListener { _, _, position, _ ->
                         val (_, childPath, childFid) = rows[position]
@@ -595,7 +692,12 @@ internal fun Activity.openCollectorFolderPicker(
     }
     pathLabel.text = "当前位置：${target.rootDir}"
     confirm.setOnClickListener { val (path, fid) = stack.last(); select(path, fid) }
-    up.setOnClickListener { render(if (stack.size > 1) stack.dropLast(1) else stack) }
+    up.setOnClickListener {
+        // 栈里有父级就正常回退；已经停在默认根目录时直接退回网盘根，
+        // 让用户能重新浏览整棵树。
+        if (stack.size > 1) render(stack.dropLast(1))
+        else if (canGoUp()) render(listOf(providerRoot()))
+    }
     create.setOnClickListener {
         val (path, fid) = stack.last()
         val input = EditText(ctx).apply { hint = "文件夹名称"; isSingleLine = true }
@@ -625,8 +727,20 @@ internal fun Activity.openCollectorFolderPicker(
                 val result = runCatching { collectorCreateDir(provider, path, fid, name) }
                 ctx.runOnUiThread {
                     if (!dialog.isShowing || version != revision) return@runOnUiThread
-                    result.onSuccess { (createdPath, createdFid) ->
-                        render(stack + (createdPath to createdFid))
+                    result.onSuccess { created ->
+                        // 建完留在当前层刷新，新建的文件夹直接出现在列表里；
+                        // 原实现会立刻钻进这个空目录，用户看到的就是“还是没有任何目录”。
+                        // 夸克拿不到新目录 fid 时先不插行（否则点进去会被“无效的子目录”挡回），
+                        // 但也不能只说“失败”——文件夹其实已经建好了。
+                        if (created.second.isEmpty() && provider != SourceProvider.BAIDU) {
+                            toast("已创建，目录列表可能延迟，点此重试即可看到")
+                        } else {
+                            toast("已创建文件夹")
+                            pendingNew = Triple(name, created.first, created.second)
+                            pendingNewParent = path
+                            pendingNewProvider = provider
+                        }
+                        render(stack)
                     }
                         .onFailure { toast("新建失败：${collectorError(it)}"); render() }
                 }
@@ -644,11 +758,7 @@ private fun collectorListDirs(
     SourceProvider.BAIDU -> {
         val session = TransferSession.capture(SourceProvider.BAIDU)
         val client = collectorClient()
-        val tokenJson = JSONObject(client.newCall(Request.Builder().url(PanApi.groupListSession())
-            .header("Cookie", session.cookie).header("User-Agent", WEB_UA).build()).execute()
-            .use { it.body?.string().orEmpty() })
-        val token = tokenJson.optJSONObject("result")?.optString("bdstoken").orEmpty()
-        check(token.isNotBlank()) { "未取到 bdstoken，请重新登录" }
+        val token = fetchBdstoken(session.cookie, WEB_UA, client)
         val request = BaiduPersonalDrive(token).list(dir, 1, 100)
         val json = JSONObject(client.newCall(Request.Builder().url(request.url)
             .header("Cookie", session.cookie).header("User-Agent", WEB_UA).build()).execute()
@@ -672,11 +782,7 @@ private fun collectorCreateDir(
     SourceProvider.BAIDU -> {
         val session = TransferSession.capture(SourceProvider.BAIDU)
         val client = collectorClient()
-        val tokenJson = JSONObject(client.newCall(Request.Builder().url(PanApi.groupListSession())
-            .header("Cookie", session.cookie).header("User-Agent", WEB_UA).build()).execute()
-            .use { it.body?.string().orEmpty() })
-        val token = tokenJson.optJSONObject("result")?.optString("bdstoken").orEmpty()
-        check(token.isNotBlank()) { "未取到 bdstoken，请重新登录" }
+        val token = fetchBdstoken(session.cookie, WEB_UA, client)
         val write = PanApi.createFolder(token, PanApi.diskPath(dir, name))
         val body = write.form.toByteArray().toRequestBody("application/x-www-form-urlencoded".toMediaType())
         val json = JSONObject(client.newCall(Request.Builder().url(write.url).post(body)
@@ -688,9 +794,18 @@ private fun collectorCreateDir(
     SourceProvider.QUARK -> {
         val drive = QuarkPersonalDrive.openSession() ?: throw QuarkLoginRequired()
         drive.create(fid, name)
-        PanApi.diskPath(dir, name) to runCatching {
-            drive.execute(drive.list(fid, 1, 100)).items.first { it.name == name && it.directory }.id
-        }.getOrElse { throw IllegalStateException("文件夹已创建，但未找到目录。请返回后重新选择。", it) }
+        // file/sort 有秒级缓存，新建后立刻查往往还看不到这个目录；
+        // 原来只查一次就抛“文件夹已创建，但未找到目录”，用户看到的就是失败，
+        // 只好跑去夸克 App 里再建一次。这里改成小步重试，拿到 fid 就返回。
+        var createdId = ""
+        for (attempt in 0 until 4) {
+            createdId = runCatching {
+                drive.execute(drive.list(fid, 1, 100)).items.first { it.name == name && it.directory }.id
+            }.getOrDefault("")
+            if (createdId.isNotEmpty()) break
+            if (attempt < 3) Thread.sleep(400L * (attempt + 1))
+        }
+        PanApi.diskPath(dir, name) to createdId
     }
 }
 
@@ -714,7 +829,7 @@ private fun collectorError(error: Throwable): String {
     return (lastEngineError?.takeIf(String::isNotBlank) ?: first)?.take(240) ?: "未返回错误详情"
 }
 
-private fun logCollectorFailure(stage: String, error: Throwable) {
+internal fun logCollectorFailure(stage: String, error: Throwable) {
     generateSequence(error) { it.cause?.takeUnless { cause -> cause === it } }.take(4).forEach { cause ->
         val details = collectorDiagnostic(cause).ifBlank { "未返回错误详情" }
         details.chunked(800).forEach { android.util.Log.w("VideoCollector", "$stage (${cause.javaClass.simpleName})：$it") }
@@ -781,9 +896,23 @@ private fun Activity.bindCollectorPanel(
             toast("请先登录当前网盘")
             return@setOnClickListener
         }
-        val target = CollectorTarget(provider, account, "/", QuarkPersonalDrive.ROOT, "", "")
-        openCollectorFolderPicker(target, currentAccount = accountFor, choosingRoot = true) { _, path, fid ->
-            CollectorTargetStore.saveRoot(settingsHost, provider, path, fid)
+        // 从“已保存的默认根”起步，而不是每次都从网盘根开始：
+        // 用户点进来是为了调整现有设置，一打开就回到 / 会让人以为设置没保存。
+        val target = CollectorTargetStore.load(settingsHost, account)
+        // 选择器里也能切网盘：默认网盘 + 默认目录在这一处就能一起定完，
+        // 不用先退回去改上面那行“上传网盘”。选完按选中的网盘一起落盘。
+        val available = SourceProvider.entries.mapNotNull { entry ->
+            val accountId = runCatching { accountFor(entry) }.getOrNull().orEmpty()
+            if (accountId.isBlank()) return@mapNotNull null
+            entry to if (entry == provider) target else CollectorTarget(
+                entry, accountId, "/",
+                if (entry == SourceProvider.QUARK) QuarkPersonalDrive.ROOT else "", "", "",
+            )
+        }.toMap()
+        openCollectorFolderPicker(
+            target, currentAccount = accountFor, choosingRoot = true, availableTargets = available,
+        ) { picked, path, fid ->
+            CollectorTargetStore.saveRoot(settingsHost, picked.provider, path, fid)
             refresh()
         }
     }
@@ -857,11 +986,15 @@ internal class CollectorForegroundService : Service() {
                 if (siteCookies.isNotEmpty()) putExtra(EXTRA_SITE_COOKIES, siteCookies)
             }
             try {
-                if (local) ExtensionDownload.activate(context)
                 context.startForegroundService(intent)
             } catch (error: Exception) {
                 CollectorTaskStore.finish(context, taskId, false, "无法启动分享下载：${collectorError(error)}")
                 throw error
+            }
+            if (local) {
+                // Start the collector while its Activity is visible, then wake a stopped extension from the same click.
+                runCatching { ExtensionDownload.wakeIfStopped(context) }
+                    .onFailure { logCollectorFailure("无法打开分享下载扩展", it) }
             }
             return true
         }

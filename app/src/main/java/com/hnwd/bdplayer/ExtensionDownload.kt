@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.os.Bundle
+import android.os.DeadObjectException
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.os.RemoteException
@@ -72,7 +73,7 @@ internal object ExtensionDownload {
         context.packageManager.getApplicationInfo(PACKAGE, 0).flags and ApplicationInfo.FLAG_STOPPED != 0
     }.getOrDefault(false)
 
-    fun activate(activity: Activity) {
+    fun wakeIfStopped(activity: Activity) {
         if (!stopped(activity)) return
         // An explicit launch from the user's Collect action also works with extensions without a launcher.
         try {
@@ -80,7 +81,7 @@ internal object ExtensionDownload {
         } catch (_: ActivityNotFoundException) {
             error("无法打开分享下载扩展，请重新安装或更新扩展")
         } catch (_: SecurityException) {
-            error("$SYSTEM_EXTENSION_BLOCKED，请点“唤醒扩展并重试”")
+            error(SYSTEM_EXTENSION_BLOCKED + WAKE_HINT)
         }
     }
 
@@ -97,20 +98,41 @@ internal object ExtensionDownload {
     class LoginRequired : IllegalStateException(LOGIN_MESSAGE)
     const val LOGIN_MESSAGE = "站点要求登录或会话已失效"
     const val SYSTEM_EXTENSION_BLOCKED = "系统拦截了分享下载扩展"
+    private const val WAKE_HINT = "，请点“唤醒扩展并重试”"
+    private const val STARTUP_TIMEOUT_MS = 15_000L
+    private const val BIND_TIMEOUT_MS = 6_000L
+    private const val RETRY_DELAY_MS = 500L
+
+    private class ConnectionFailed(message: String) : IllegalStateException(message + WAKE_HINT)
 
     fun download(
         context: Context, taskId: Long, platform: String, url: String, cookies: String,
         destination: File, checkActive: () -> Unit, progress: (String, Int) -> Unit,
     ): String {
         check(available(context, platform)) { "请安装或更新与拾课签名一致的分享下载扩展" }
-        val activationDeadline = SystemClock.elapsedRealtime() + 3_000
-        while (stopped(context)) {
+        val startupDeadline = SystemClock.elapsedRealtime() + STARTUP_TIMEOUT_MS
+        progress(if (stopped(context)) "正在启动分享下载扩展…" else "正在连接分享下载扩展…", 0)
+        var failure: ConnectionFailed
+        do {
             checkActive()
-            check(SystemClock.elapsedRealtime() < activationDeadline) {
-                "$SYSTEM_EXTENSION_BLOCKED，请点“唤醒扩展并重试”"
+            try {
+                return downloadAttempt(context, taskId, platform, url, cookies, destination, startupDeadline, checkActive, progress)
+            } catch (error: ConnectionFailed) {
+                failure = error
             }
-            Thread.sleep(100)
-        }
+            checkActive()
+            val remaining = startupDeadline - SystemClock.elapsedRealtime()
+            if (remaining <= 0) break
+            Thread.sleep(minOf(remaining, RETRY_DELAY_MS))
+        } while (SystemClock.elapsedRealtime() < startupDeadline)
+        checkActive()
+        throw failure
+    }
+
+    private fun downloadAttempt(
+        context: Context, taskId: Long, platform: String, url: String, cookies: String,
+        destination: File, startupDeadline: Long, checkActive: () -> Unit, progress: (String, Int) -> Unit,
+    ): String {
         val attempt = UUID.randomUUID().toString()
         val connected = CountDownLatch(1)
         val terminal = CountDownLatch(1)
@@ -152,21 +174,29 @@ internal object ExtensionDownload {
         }
         var accepted = false
         try {
+            // BIND_AUTO_CREATE starts an idle process. The package flag alone does not report service readiness.
             val bound = context.bindService(Intent().setComponent(component), connection, Context.BIND_AUTO_CREATE)
-            check(bound) { "$SYSTEM_EXTENSION_BLOCKED，请点“唤醒扩展并重试”" }
-            val connectionDeadline = SystemClock.elapsedRealtime() + 10_000
-            while (!connected.await(250, TimeUnit.MILLISECONDS)) {
+            if (!bound) throw ConnectionFailed(SYSTEM_EXTENSION_BLOCKED)
+            val connectionDeadline = minOf(startupDeadline, SystemClock.elapsedRealtime() + BIND_TIMEOUT_MS)
+            while (true) {
                 checkActive()
-                check(SystemClock.elapsedRealtime() < connectionDeadline) { "连接分享下载扩展超时" }
+                val remaining = connectionDeadline - SystemClock.elapsedRealtime()
+                if (remaining <= 0) throw ConnectionFailed("无法连接分享下载扩展（连接超时）")
+                if (connected.await(minOf(remaining, 250L), TimeUnit.MILLISECONDS)) break
             }
             checkActive()
-            check(result.get() == null) { "分享下载扩展已断开，请重试" }
-            val service = checkNotNull(remote) { "分享下载扩展已断开，请重试" }
-            val capabilities = service.capabilities()
+            val service = remote?.takeIf { result.get() == null }
+                ?: throw ConnectionFailed("无法连接分享下载扩展（服务已断开）")
+            val capabilities = try {
+                service.capabilities()
+            } catch (_: DeadObjectException) {
+                throw ConnectionFailed("无法连接分享下载扩展（服务已断开）")
+            }
             check(capabilities.getInt("protocol") == 1 && platform in capabilities.getStringArray("sites").orEmpty()) {
                 "分享下载扩展版本不兼容，请更新扩展"
             }
             checkActive()
+            if (result.get() != null) throw ConnectionFailed("无法连接分享下载扩展（服务已断开）")
             val downloadCookies = CollectorSiteCookies.forDownload(platform, cookies)
             ParcelFileDescriptor.open(destination, ParcelFileDescriptor.MODE_CREATE or
                 ParcelFileDescriptor.MODE_WRITE_ONLY or ParcelFileDescriptor.MODE_TRUNCATE).use { descriptor ->

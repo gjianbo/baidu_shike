@@ -11,6 +11,7 @@ import android.view.ViewGroup
 import android.widget.PopupMenu
 import android.widget.TextView
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import androidx.media3.common.Player
 
@@ -172,9 +173,19 @@ internal fun MainActivity.showFilterSheet() {
     var picked = mediaFilter
     var onlyTransferred = transferredOnly
     val dialog = Dialog(this)
+    // 弹层贴着「文件 / 筛选」这一行下方展开：既在页面上方，又不盖住标题栏。
+    // 锚点用 sectionRow（筛选图标所在行），不能用 filterBar —— 工具栏模式下
+    // filterBar 是 GONE，位置和高度都不可靠。Dialog 内容区默认从状态栏下方开始，
+    // 所以要把状态栏高度从屏幕坐标里减掉。
+    val anchorLocation = IntArray(2)
+    sectionRow.getLocationOnScreen(anchorLocation)
+    val statusBarInset = ViewCompat.getRootWindowInsets(sectionRow)
+        ?.getInsets(WindowInsetsCompat.Type.statusBars())?.top ?: 0
+    val sheetTop = (anchorLocation[1] + sectionRow.height - statusBarInset + dp(4))
+        .coerceAtLeast(dp(8))
     val container = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(14), 0, dp(14), dp(18))
+        setPadding(dp(14), sheetTop, dp(14), 0)
     }
     val panel = column().apply {
         setBackgroundResource(R.drawable.bg_rec_card)
@@ -254,7 +265,8 @@ internal fun MainActivity.showFilterSheet() {
     dialog.show()
     dialog.window?.apply {
         setBackgroundDrawableResource(android.R.color.transparent)
-        setGravity(Gravity.BOTTOM)
+        // 筛选弹层从标题行弹出，贴顶部更符合「从哪点出来、就在哪出现」。
+        setGravity(Gravity.TOP)
         setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
     }
 }
@@ -540,9 +552,6 @@ private fun MainActivity.courseRow(
     val fmt = row.findViewById<ImageView>(R.id.fmt)
     paintMediaIcon(fmt, kind, entry.directory)
     if (pendingAudioRequest?.entry?.let(::entryKey) == row.tag) row.paintAudioLoading(true)
-    if ((screen == Screen.DISK || isHomeRoot() || screen == Screen.FAVORITES) && kind == MediaKind.PDF) {
-        fmt.setImageResource(R.drawable.ic_pdf)
-    }
     row.findViewById<TextView>(R.id.itemTitle).text = entry.name
     // 兼容旧收藏/历史里已持久化的编码路径；无斜杠时不再把整串路径回显到 meta
     val folder = PanApi.readablePath(entry.path)

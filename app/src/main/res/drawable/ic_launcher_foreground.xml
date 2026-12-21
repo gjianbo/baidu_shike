@@ -14,7 +14,7 @@
 
         <!-- Cut through both sheets so the play mark shows the background color. -->
         <path
-            android:fillColor="#838EFD"
+            android:fillColor="@color/launcher_back_sheet"
             android:fillType="evenOdd"
             android:pathData="
                 M 210,167 H 599
@@ -29,7 +29,7 @@
                 L 406,672 C 397,678 388,672 388,662 Z" />
 
         <path
-            android:fillColor="#2C2897"
+            android:fillColor="@color/launcher_front_sheet"
             android:fillType="evenOdd"
             android:pathData="
                 M 275,243 H 621

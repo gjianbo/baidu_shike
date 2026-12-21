@@ -198,7 +198,10 @@ internal object VideoCollectorLogic {
     fun collectorFileName(custom: String?, title: String?): String {
         val customName = custom?.trim()?.takeIf(String::isNotBlank)
             ?.let { it.substringBeforeLast('.').ifBlank { it } }
-        val raw = customName ?: title?.takeIf(String::isNotBlank) ?: "视频"
-        return DownloadLogic.safeName(raw).ifBlank { "视频" }.take(60)
+        // 用户自己起的名字只做非法字符处理，不删话题/URL——那是他的表达。
+        if (customName != null) return DownloadLogic.safeName(customName).take(60)
+        val raw = title?.takeIf(String::isNotBlank) ?: return "视频"
+        // 平台标题交给统一清洗：去掉话题、URL、尾部 ID 和平台前缀。
+        return ShareNameLogic.shareBaseName(raw, stripPlatformPrefix = false).ifBlank { "视频" }
     }
 }

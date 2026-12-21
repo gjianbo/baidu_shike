@@ -68,7 +68,9 @@ private fun MainActivity.promptQuarkFolder() {
                     result.onSuccess {
                         status.text = ""
                         toast("已创建文件夹")
-                        refresh()
+                        // 夸克建目录到列表可见有秒级延迟，用统一口径刷新（含一次补刷），
+                        // 否则刚建完看到的还是旧列表，以为没建上。
+                        refreshAfterQuarkWrite()
                     }.onFailure { error ->
                         status.text = ""
                         toast("创建失败：${error.message ?: "请重试"}")

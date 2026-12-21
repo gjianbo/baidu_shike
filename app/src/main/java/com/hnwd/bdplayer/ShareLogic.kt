@@ -22,6 +22,18 @@ internal object ShareLogic {
         state == DownloadState.SUCCESS && (outputUri.isNotBlank() || downloadId >= 0)
 
     /**
+     * 分享列表的过滤：播放副本和临时文件不该出现在分享面板里。
+     * `.ts` 是 HLS 转码副本，`.part/.tmp` 是下载中间态，`._*` 是 macOS 残留。
+     */
+    fun isShareableFile(name: String, playlistCopy: Boolean): Boolean {
+        if (playlistCopy) return false
+        val lower = name.trim().lowercase(Locale.US)
+        if (lower.isEmpty() || lower.startsWith(".")) return false
+        val extension = lower.substringAfterLast('.', "")
+        return extension !in setOf("ts", "part", "tmp", "m3u8")
+    }
+
+    /**
      * 分享用的 MIME。记录里的类型在取址时按扩展名给定，可能只是通用兜底；
      * 带 `*` 的通配类型部分接收方会拒绝，所以先归一化，再按文件名扩展名兜底推断。
      */

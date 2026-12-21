@@ -16,6 +16,7 @@ import androidx.core.content.edit
  */
 
 internal fun MainActivity.refresh(force: Boolean = false, cachedFirst: Boolean = false) {
+    if (screen != Screen.GROUPS) staleFolder = null
     if (screen == Screen.HOME) syncHomeMonitor()
     continueCachedHomeAudio()
     if (homeCheckInFlight) {
@@ -275,6 +276,25 @@ internal fun MainActivity.applyDiskProvider(target: SourceProvider) {
 }
 
 
+/**
+ * 夸克写操作（新建 / 移动 / 重命名 / 删除）后的刷新。
+ *
+ * 立刻刷一次，再对同一目录补刷一次：夸克把写操作落库到列表索引有秒级延迟，
+ * 刚建完/刚移完立刻读，服务端可能还返回上一份列表——用户看到的就是
+ * 「提示成功，但新建的目录没有、移走的文件还在」。补刷只在用户没有自己
+ * 刷新过、也没切目录/切页时才发，避免列表无谓地闪第二次。
+ */
+internal fun MainActivity.refreshAfterQuarkWrite() {
+    val dir = currentDiskDir()
+    refresh()
+    val token = requestId
+    status.postDelayed({
+        if (isFinishing || isDestroyed) return@postDelayed
+        if (requestId != token || screen != Screen.DISK || currentDiskDir() != dir) return@postDelayed
+        refresh()
+    }, 900L)
+}
+
 internal fun MainActivity.refreshDisk() {
     requestId++
     courseRequestId++
@@ -384,6 +404,7 @@ internal fun MainActivity.ensureBdstoken(
     onFailure: () -> Unit,
     lane: RequestLane = RequestLane.LIST,
     requestCurrent: () -> Boolean = { true },
+    attempt: Int = 0,
 ) {
     if (bdstoken.isNotEmpty()) {
         onReady(bdstoken)
@@ -401,13 +422,21 @@ internal fun MainActivity.ensureBdstoken(
             return@load
         }
         val token = session.optString("bdstoken")
-        if (token.isBlank() || session.isNull("bdstoken")) {
-            if (lane == RequestLane.LIST) status.text = "网盘会话参数缺失，请重新登录。"
-            onFailure()
-        } else {
+        if (token.isNotBlank() && !session.isNull("bdstoken")) {
             bdstoken = token
             onReady(token)
+            return@load
         }
+        // 空 token 只说明会话还没同步，等一会儿再问一次，别直接判成登录失效。
+        if (BaiduTokenLogic.hasAttemptLeft(attempt) && account == verifiedAccount && requestCurrent()) {
+            shell.postDelayed({
+                if (account != verifiedAccount || !requestCurrent()) onFailure()
+                else ensureBdstoken(onReady, onFailure, lane, requestCurrent, attempt + 1)
+            }, BaiduTokenLogic.nextDelayMs(attempt))
+            return@load
+        }
+        if (lane == RequestLane.LIST) status.text = "网盘会话还没就绪，请稍后重试。"
+        onFailure()
     }
 }
 
@@ -513,6 +542,7 @@ internal fun MainActivity.loadRoots(
         renderSourcePicker()
         display(courseCache.readAll(key))
         renderRootMore(key)
+        checkStaleFolderAtRoot(entries, next.isNotEmpty())
         if (page == 1) {
             renderHomeUpdateButton()
             checkGroupUpdates(group)
@@ -823,8 +853,9 @@ internal fun MainActivity.loadChildren(
     cacheKey: String = "",
 ) {
     val key = cacheKey.ifEmpty { "dir:${parent.gid}:${parent.messageId}:${parent.fileId}" }
+    val url = PanApi.children(parent, page)
     load(
-        PanApi.children(parent, page),
+        url,
         post = true,
         statusHint = if (page == 1 && courseCache.syncLabel(key).isNotEmpty()) {
             "$cacheNote · 正在检查更新"
@@ -834,7 +865,24 @@ internal fun MainActivity.loadChildren(
             previousButton?.isEnabled = true
             if (page == 1) cacheFailure(key)
         },
+        // errno 要自己判断：-3 是群组目录的消息引用失效，需要走人工重定位，
+        // 不能像普通错误那样只挂一句「网盘请求失败」。
+        acceptAnyErrno = true,
     ) { json ->
+        val errno = json.optInt("errno", 0)
+        if (errno != 0) {
+            previousButton?.isEnabled = true
+            if (page == 1 && errno == -3 && parent.isGroupFolder()) {
+                showStaleFolder(parent)
+            } else {
+                status.text = apiError(url, errno, json)
+                if (page == 1) cacheFailure(key)
+            }
+            return@load
+        }
+        // 用户从群组根手动进入目录时，用这次的新引用把收藏里的旧快照换掉；
+        // 从收藏本身进入时新旧相同，replaceByPath 是空操作。
+        if (page == 1) favorites.replaceByPath(parent)
         val entries = PanApi.parseChildren(json, parent)
         val hasMore = PanApi.hasMore(json) && entries.isNotEmpty()
         val changed = courseCache.writeIfChanged(key, page, entries, if (hasMore) "more" else "")
@@ -846,6 +894,81 @@ internal fun MainActivity.loadChildren(
         if (!changed && !toolbarFilterMode()) status.text = "$cacheNote · 无更新"
         renderChildMore(parent, key)
     }
+}
+
+
+private const val STALE_FOLDER_ACTION = "stale-folder-action"
+private const val STALE_FOLDER_REMOVE = "stale-folder-remove"
+
+
+/**
+ * 群组目录的 msg_id / fs_id 失效（shareinfo 返回 -3）。
+ *
+ * 不自动猜目录，也不清缓存：缓存列表继续可看，状态行给一个「去群组重新定位」入口，
+ * 让用户自己回到群组根目录找。用户手动进入同名 path 的目录后，loadChildren 成功回调
+ * 会用新引用替换收藏快照，下一次从收藏进入就恢复正常。
+ */
+private fun MainActivity.showStaleFolder(parent: PanEntry) {
+    staleFolder = parent
+    status.text = "目录引用已失效，群主可能已更新或删除"
+    content.findViewWithTag<View>(STALE_FOLDER_ACTION)?.let { content.removeView(it) }
+    val action = headAction("去群组重新定位") { relocateToGroup(parent) }
+    action.tag = STALE_FOLDER_ACTION
+    content.addView(action, 0)
+    contentScroll.scrollTo(0, 0)
+}
+
+
+/** 回到该目录所属群组的根目录，由用户手动找到并进入；不自动按文件名猜。 */
+private fun MainActivity.relocateToGroup(parent: PanEntry) {
+    val sourceId = shareSources()
+        .firstOrNull { rawSourceId(it.id) == rawSourceId(parent.gid) }?.id
+        ?: parent.gid
+    if (sourceId != gid) setActiveGroup(sourceId)
+    staleFolder = parent
+    favoriteFolderRootDepth = null
+    addressBookOpen = false
+    screen = Screen.GROUPS
+    recent = false
+    transferredOnly = false
+    folders.clear()
+    courseEntries.clear()
+    courseParentKey = ""
+    contentScroll.scrollTo(0, 0)
+    refresh(force = true)
+}
+
+
+/**
+ * 群组根加载完成后检查失效目录：找到就提示用户点进去（进入后收藏自动修好）；
+ * 当前页没有且还有下一页就提示继续翻；确定没有了才给「移除收藏」。
+ */
+private fun MainActivity.checkStaleFolderAtRoot(entries: List<PanEntry>, hasMore: Boolean) {
+    val stale = staleFolder ?: return
+    if (screen != Screen.GROUPS || folders.isNotEmpty()) return
+    // 老收藏可能没存 path，没法按 path 判断，只能让用户按名字自己找，不能误报“已不存在”。
+    if (stale.path.isBlank()) {
+        status.text = "请手动找到「${stale.name}」并进入"
+        return
+    }
+    if (entries.any { it.directory && sameFolderPath(it.path, stale.path) }) {
+        status.text = "已找到「${stale.name}」，点它进入即可恢复收藏"
+        staleFolder = null
+        return
+    }
+    if (hasMore) {
+        status.text = "当前页没有「${stale.name}」，继续加载更多后再找"
+        return
+    }
+    status.text = "「${stale.name}」已不存在，可移除收藏"
+    content.findViewWithTag<View>(STALE_FOLDER_REMOVE)?.let { content.removeView(it) }
+    val remove = headAction("移除收藏") {
+        favorites.removeAll(listOf(stale))
+        staleFolder = null
+        refresh()
+    }
+    remove.tag = STALE_FOLDER_REMOVE
+    content.addView(remove, 0)
 }
 
 

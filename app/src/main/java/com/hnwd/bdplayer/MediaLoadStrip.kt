@@ -3,10 +3,11 @@ package com.hnwd.bdplayer
 import android.os.SystemClock
 import android.view.LayoutInflater
 import android.view.ViewGroup
+import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.core.view.isVisible
+import com.google.android.material.progressindicator.LinearProgressIndicator
 
 /**
  * 统一「解析中」浮条的渲染器。
@@ -17,9 +18,10 @@ import androidx.core.view.isVisible
  * 弹层关掉后主界面那份自动接上，进度不会因为「换了一页」而消失。
  */
 internal class MediaLoadStrip private constructor(private val root: LinearLayout) {
+    private val stageIcon = root.findViewById<ImageView>(R.id.loadStripStageIcon)
     private val title = root.findViewById<TextView>(R.id.loadStripTitle)
     private val detail = root.findViewById<TextView>(R.id.loadStripDetail)
-    private val bar = root.findViewById<ProgressBar>(R.id.loadStripBar)
+    private val bar = root.findViewById<LinearProgressIndicator>(R.id.loadStripBar)
     private val cancel = root.findViewById<TextView>(R.id.loadStripCancel)
     private var onCancel: (() -> Unit)? = null
 
@@ -60,12 +62,25 @@ internal class MediaLoadStrip private constructor(private val root: LinearLayout
             return
         }
         root.isVisible = true
-        title.text = load.name
-        detail.text = loadText(load)
+        stageIcon.setImageResource(
+            when (load.stage) {
+                LoadStage.RESOLVING -> R.drawable.ic_load_resolve
+                LoadStage.DOWNLOADING -> R.drawable.ic_download
+                LoadStage.OPENING -> R.drawable.ic_load_open
+            },
+        )
+        val stageText = loadText(load)
+        if (title.text != stageText) title.text = stageText
+        if (detail.text != load.name) detail.text = load.name
         val percent = loadPercent(load.done, load.total)
-        val showBar = load.stage == LoadStage.DOWNLOADING && percent >= 0
-        bar.isVisible = showBar
-        if (showBar) bar.progress = percent
+        val indeterminate = load.stage != LoadStage.DOWNLOADING || percent < 0
+        if (bar.isIndeterminate != indeterminate) {
+            // Material 进度条要求在不可见时切换进度模式。
+            bar.isVisible = false
+            bar.isIndeterminate = indeterminate
+            bar.isVisible = true
+        }
+        if (!indeterminate) bar.setProgressCompat(percent, false)
     }
 
     fun detach() {

@@ -19,6 +19,20 @@ internal fun sameEntry(first: PanEntry, second: PanEntry): Boolean =
     first.origin == second.origin && first.provider == second.provider && first.fileId == second.fileId &&
         (first.isDisk || (first.gid == second.gid && first.messageId == second.messageId))
 
+/**
+ * 群组目录的稳定身份：同一 gid 下 path 不变，而 msg_id / fs_id 会随群主更新目录而变。
+ * 收藏刷新引用、失效目录重定位都以 path 为准，不能拿文件名猜。
+ */
+internal fun sameFolderPath(first: String, second: String): Boolean {
+    val a = PanApi.readablePath(first).trimEnd('/')
+    val b = PanApi.readablePath(second).trimEnd('/')
+    return a.isNotEmpty() && a == b
+}
+
+/** 只有百度群组里的目录才有「消息引用失效」问题；网盘目录、联系人、夸克都不走这套。 */
+internal fun PanEntry.isGroupFolder(): Boolean =
+    directory && !isDisk && !isContact && provider == SourceProvider.BAIDU
+
 internal fun sameMediaKind(entry: PanEntry, entries: List<PanEntry>): List<PanEntry> {
     val kind = PanApi.kindOf(entry)
     return entries.filter { PanApi.kindOf(it) == kind }

@@ -622,7 +622,10 @@ internal object DownloadCenter {
     private fun fileName(task: DownloadTask): String {
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.CHINA).format(Date(task.createdAt)) +
             "-${task.id}"
-        return DownloadLogic.relativePath(task.name, stamp).substringAfter('/')
+        // 新下载落盘就用清洗后的名字：话题、URL、尾部 ID 不再进入 Downloads。
+        // task.name 仍保留原始值，历史/详情/重试仍能按原名溯源。
+        return DownloadLogic.relativePath(ShareNameLogic.shareFileName(task.name), stamp)
+            .substringAfter('/')
     }
 
     private fun enqueue(context: Context, task: DownloadTask, link: DownloadLinkResolver.Link): Long {

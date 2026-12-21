@@ -218,6 +218,6 @@ class DownloadFileLogicTest {
     @Test
     fun multiShareMessage_surfacesSkippedCount() {
         assertEquals("已分享 3 个文件", DownloadFileLogic.multiShareMessage(3, 0))
-        assertEquals("已分享 2 个文件，1 个文件已不在", DownloadFileLogic.multiShareMessage(2, 1))
+        assertEquals("已分享 2 个文件，1 个文件无法分享", DownloadFileLogic.multiShareMessage(2, 1))
     }
 }

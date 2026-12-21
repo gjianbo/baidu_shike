@@ -29,6 +29,7 @@ internal data class MediaLoad(
     val done: Long = 0L,
     val total: Long = 0L,
     val note: String? = null,
+    val isPlayback: Boolean = false,
 )
 
 /**
@@ -41,7 +42,7 @@ internal const val LOAD_STRIP_DELAY_MS = 250L
 
 internal fun loadShouldShow(elapsedMs: Long): Boolean = elapsedMs >= LOAD_STRIP_DELAY_MS
 
-/** 下载百分比；总长未知返 -1（此时只报已下载体积，不画进度）。 */
+/** 下载百分比；总长未知返 -1（此时用流动进度线，并报告已下载体积）。 */
 internal fun loadPercent(done: Long, total: Long): Int =
     if (total <= 0L || done < 0L) -1
     else (done.coerceAtMost(total) * 100L / total).toInt().coerceIn(0, 100)
@@ -56,7 +57,7 @@ internal fun loadSizeText(bytes: Long): String {
     }
 }
 
-/** 浮条副标题：三个阶段各一句话，别让用户在不同链路看到不同说法。 */
+/** 浮条的任务阶段文案。 */
 internal fun loadStageText(stage: LoadStage, done: Long = 0L, total: Long = 0L): String = when (stage) {
     LoadStage.RESOLVING -> "正在解析地址…"
     LoadStage.OPENING -> "正在打开…"
@@ -72,4 +73,7 @@ internal fun loadStageText(stage: LoadStage, done: Long = 0L, total: Long = 0L):
 
 /** 浮条最终显示的那一行：链路给了补充说明就用它，否则回落到阶段文案。 */
 internal fun loadText(load: MediaLoad): String =
-    load.note?.takeIf { it.isNotEmpty() } ?: loadStageText(load.stage, load.done, load.total)
+    load.note?.takeIf { it.isNotEmpty() } ?: when (load.stage) {
+        LoadStage.RESOLVING -> if (load.isPlayback) "正在获取播放地址" else "正在获取文件地址"
+        else -> loadStageText(load.stage, load.done, load.total)
+    }

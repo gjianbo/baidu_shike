@@ -158,7 +158,11 @@ internal class QuarkPersonalDrive private constructor(
     }
 
     override fun list(directory: String, page: Int, size: Int) =
-        read("file/sort", page, size, "pdir_fid" to directory, "fetch_all_file" to "1", "_fetch_sub_dirs" to "0")
+        // `_t` 时间戳用于穿透缓存：file/sort 的 URL 原本是固定的（只有 pdir_fid），
+        // 新建/移动/删除后立刻重读，服务端或 CDN 会直接把上一份列表返回，
+        // 表现就是「提示成功但列表没变，手动刷新才出来」。
+        read("file/sort", page, size, "pdir_fid" to directory, "fetch_all_file" to "1",
+            "_fetch_sub_dirs" to "0", "_t" to System.currentTimeMillis().toString())
 
     override fun search(keyword: String, page: Int, size: Int) =
         read("file/search", page, size, "q" to keyword, "_is_hl" to "0")

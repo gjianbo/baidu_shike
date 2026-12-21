@@ -126,6 +126,33 @@ class EntryUtilsTest {
         assertTrue(sameEntry(first, second))
     }
 
+    // ===================== 群组目录的稳定身份 =====================
+
+    @Test
+    fun `目录 path 忽略末尾斜杠后视为同一目录`() {
+        assertTrue(sameFolderPath("/课程A/", "/课程A"))
+        assertTrue(sameFolderPath("/课程A", "/课程A"))
+        assertFalse(sameFolderPath("/课程A", "/课程B"))
+        assertFalse(sameFolderPath("", ""))
+    }
+
+    @Test
+    fun `只有百度群组目录才算可失效目录`() {
+        assertTrue(entry("课程A", path = "/课程A", directory = true).isGroupFolder())
+        assertFalse(
+            entry("课程A", path = "/课程A", gid = "", directory = true, origin = EntryOrigin.DISK)
+                .isGroupFolder(),
+        )
+        assertFalse(
+            entry("课程A", path = "/课程A", gid = "contact-1001", directory = true).isGroupFolder(),
+        )
+        assertFalse(
+            entry("课程A", path = "/课程A", gid = "quark:abc", directory = true).isGroupFolder(),
+        )
+        // 文件不是目录，不参与目录重定位。
+        assertFalse(entry("a.mp3").isGroupFolder())
+    }
+
     // ===================== 移动 / 复制的目标校验 =====================
 
     @Test

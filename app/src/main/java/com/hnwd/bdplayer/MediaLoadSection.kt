@@ -18,8 +18,12 @@ import android.os.SystemClock
  * 写操作（不可取消）传 null，浮条会自动把「取消」藏起来。
  */
 internal fun MainActivity.beginLoad(entry: PanEntry, onCancel: (() -> Unit)? = null) {
+    paintRecentLoadRow(openingLoad?.key, active = false)
+    val kind = PanApi.kindOf(entry)
+    val key = entryKey(entry)
     openingLoadAt = SystemClock.elapsedRealtime()
-    openingLoad = MediaLoad(entry.name, entryKey(entry))
+    openingLoad = MediaLoad(entry.name, key, isPlayback = kind == MediaKind.AUDIO || kind == MediaKind.VIDEO)
+    paintRecentLoadRow(key, active = true)
     loadStrips.forEach { it.bindCancel(onCancel) }
     renderLoadStrips()
 }
@@ -47,7 +51,8 @@ internal fun MainActivity.updateLoad(
  * 成功与失败都要调 —— 漏掉一处，浮条就会一直挂在屏幕上，这是这套方案唯一的高危点。
  */
 internal fun MainActivity.finishLoad() {
-    if (openingLoad == null) return
+    val current = openingLoad ?: return
+    paintRecentLoadRow(current.key, active = false)
     openingLoad = null
     openingLoadAt = 0L
     renderLoadStrips()

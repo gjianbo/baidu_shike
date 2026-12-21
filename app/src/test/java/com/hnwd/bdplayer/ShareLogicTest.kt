@@ -49,6 +49,18 @@ class ShareLogicTest {
     }
 
     @Test
+    fun isShareableFile_filtersPlaylistCopiesAndTemps() {
+        assertTrue(ShareLogic.isShareableFile("第 3 课.mp4", playlistCopy = false))
+        assertTrue(ShareLogic.isShareableFile("手册.pdf", playlistCopy = false))
+        assertFalse(ShareLogic.isShareableFile("第 3 课.ts", playlistCopy = false))
+        assertFalse(ShareLogic.isShareableFile("第 3 课.mp4", playlistCopy = true))
+        assertFalse(ShareLogic.isShareableFile(".hidden.mp4", playlistCopy = false))
+        assertFalse(ShareLogic.isShareableFile("a.part", playlistCopy = false))
+        assertFalse(ShareLogic.isShareableFile("a.tmp", playlistCopy = false))
+        assertFalse(ShareLogic.isShareableFile("a.m3u8", playlistCopy = false))
+    }
+
+    @Test
     fun unavailableMessage_distinguishesPublishingFromMissingFile() {
         assertEquals(
             "文件正在保存到下载目录，稍后再试",

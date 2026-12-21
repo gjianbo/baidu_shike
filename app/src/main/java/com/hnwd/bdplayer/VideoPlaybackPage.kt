@@ -108,11 +108,20 @@ internal class VideoPlaybackPage(
     private lateinit var updateFullscreen: (Boolean) -> Unit
 
     private val actionLabelColor = "#8E909C".toColorInt()
-    private val actionActiveColor = "#BFC6FF".toColorInt()
+    private val actionActiveColor = activity.color(R.color.videoOverlayAccent)
     private val starColor = Color.rgb(255, 200, 87)
 
     /** D 槽的一格：图标 24 + 标签 10sp，整格可点 */
     private class ActionCell(val root: LinearLayout, val icon: ImageView, val label: TextView)
+
+    /** 课程列表一行：编号列 + 标题（最多两行）+ 当前播放的左侧强调条。 */
+    private class CourseRowHolder(
+        val root: LinearLayout,
+        val bar: View,
+        val number: TextView,
+        val title: TextView,
+        val divider: View,
+    )
 
     private fun handleBack() {
         if (immersive) updateFullscreen(false) else close()
@@ -417,9 +426,15 @@ internal class VideoPlaybackPage(
         var selectedCourse = currentCourse
         var loadingCourses = false
         val courseHeading = TextView(activity).apply {
+            text = "课程列表"
             textSize = 15f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val courseCount = TextView(activity).apply {
+            textSize = 11f
+            setTextColor(actionLabelColor)
             gravity = Gravity.CENTER_VERTICAL
         }
         val moreCourses = button("加载更多") {}
@@ -429,9 +444,16 @@ internal class VideoPlaybackPage(
         }
         val courseRows = ListView(activity).apply {
             divider = null
+            dividerHeight = 0
             isNestedScrollingEnabled = true
-            setPadding(dp(8), 0, dp(8), dp(8))
+            setPadding(0, 0, 0, dp(8))
             clipToPadding = false
+        }
+        val courseFooter = TextView(activity).apply {
+            textSize = 11f
+            setTextColor(0xFF6F7180.toInt())
+            gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, dp(14))
         }
         val coursePanel = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -439,14 +461,71 @@ internal class VideoPlaybackPage(
             addView(LinearLayout(activity).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(16), 0, dp(12), 0)
-                addView(courseHeading, LinearLayout.LayoutParams(0, -1, 1f))
-                addView(moreCourses, LinearLayout.LayoutParams(-2, dp(40)))
-                addView(sortCourses, LinearLayout.LayoutParams(-2, dp(40)))
+                addView(courseHeading, LinearLayout.LayoutParams(-2, -1))
+                addView(
+                    courseCount,
+                    LinearLayout.LayoutParams(-2, -1).apply { marginStart = dp(7) },
+                )
+                addView(View(activity), LinearLayout.LayoutParams(0, 1, 1f))
+                addView(moreCourses, LinearLayout.LayoutParams(-2, dp(36)))
+                addView(
+                    sortCourses,
+                    LinearLayout.LayoutParams(-2, dp(36)).apply { marginStart = dp(6) },
+                )
             }, LinearLayout.LayoutParams(-1, dp(52)))
             addView(courseRows, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(courseFooter, LinearLayout.LayoutParams(-1, -2))
         }
         val embeddedCourses = FrameLayout(activity).apply {
             addView(coursePanel, FrameLayout.LayoutParams(-1, -1))
+        }
+        fun buildCourseRow(): CourseRowHolder {
+            val bar = View(activity).apply {
+                setBackgroundColor(actionActiveColor)
+                visibility = View.INVISIBLE
+            }
+            val number = TextView(activity).apply {
+                textSize = 12f
+                setTextColor(actionLabelColor)
+                gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                typeface = android.graphics.Typeface.MONOSPACE
+            }
+            val title = TextView(activity).apply {
+                textSize = 14f
+                setTextColor(0xFFE5E5EF.toInt())
+                maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setLineSpacing(dp(2).toFloat(), 1f)
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val content = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), dp(10), dp(14), dp(10))
+                addView(number, LinearLayout.LayoutParams(dp(30), -2).apply { marginEnd = dp(10) })
+                addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+            }
+            val line = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(8), 0, 0, 0)
+                addView(bar, LinearLayout.LayoutParams(dp(3), dp(18)).apply { marginEnd = dp(6) })
+                addView(content, LinearLayout.LayoutParams(0, -2, 1f))
+            }
+            val divider = View(activity).apply { setBackgroundColor(0x14FFFFFF) }
+            val root = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(line, LinearLayout.LayoutParams(-1, -2))
+                addView(
+                    divider,
+                    LinearLayout.LayoutParams(-1, dp(1)).apply {
+                        // 与标题左缘对齐：8 + 3 + 6 + 10 + 30 + 10。
+                        marginStart = dp(67)
+                        marginEnd = dp(14)
+                    },
+                )
+            }
+            return CourseRowHolder(root, bar, number, title, divider)
         }
         val courseAdapter = object : BaseAdapter() {
             override fun getCount() = listedCourses.size
@@ -454,20 +533,24 @@ internal class VideoPlaybackPage(
             override fun getItemId(position: Int) = position.toLong()
 
             override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                val holder = (convertView?.tag as? CourseRowHolder)
+                    ?: buildCourseRow().also { it.root.tag = it }
                 val current = position == selectedCourse
-                return ((convertView as? TextView) ?: TextView(activity).apply {
-                    minHeight = dp(52)
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(12), dp(8), dp(12), dp(8))
-                    textSize = 14f
-                    maxLines = 2
-                    ellipsize = android.text.TextUtils.TruncateAt.END
-                }).apply {
-                    text = "${position + 1}.  ${getItem(position).name}"
-                    setTextColor(if (current) 0xFFD4D8FF.toInt() else 0xFFE5E5EF.toInt())
-                    setBackgroundColor(if (current) 0xFF292B46.toInt() else Color.TRANSPARENT)
-                    contentDescription = if (current) "当前课程，$text" else text
+                val item = getItem(position)
+                holder.number.text = (position + 1).toString()
+                holder.number.setTextColor(if (current) actionActiveColor else actionLabelColor)
+                holder.title.text = courseDisplayName(item.name)
+                holder.title.setTextColor(if (current) actionActiveColor else 0xFFE5E5EF.toInt())
+                // 用 fake bold 而不是 setTypeface：回收复用时不会把上一行的粗体带过来。
+                holder.title.paint.isFakeBoldText = current
+                holder.bar.visibility = if (current) View.VISIBLE else View.INVISIBLE
+                holder.divider.visibility = if (position == count - 1) View.GONE else View.VISIBLE
+                holder.root.contentDescription = buildString {
+                    append("第 ${position + 1} 节，")
+                    append(holder.title.text)
+                    if (current) append("，当前播放")
                 }
+                return holder.root
             }
         }
         courseRows.adapter = courseAdapter
@@ -478,10 +561,21 @@ internal class VideoPlaybackPage(
             }
         }
         var refreshArrange: (() -> Unit)? = null
+        fun revealSelectedCourse() {
+            if (selectedCourse < 0) return
+            // setSelection 会把当前行顶到最上面，最后几节会在下方留一大片空白；
+            // 这里留 8dp 呼吸，ListView 到底时会自动回弹，仍能看到上下文。
+            courseRows.post {
+                if (!dialog.isShowing) return@post
+                courseRows.setSelectionFromTop(selectedCourse, dp(8))
+            }
+        }
         fun paintCourseList() {
             val more = canLoadMoreCourses()
-            courseHeading.text = if (more) "课程列表 · 已加载 ${listedCourses.size} 节"
-            else "课程列表 · ${listedCourses.size} 节"
+            courseHeading.text = "课程列表"
+            courseCount.text = if (more) "已加载 ${listedCourses.size} 节" else "${listedCourses.size} 节"
+            courseFooter.visibility = if (more) View.GONE else View.VISIBLE
+            courseFooter.text = if (listedCourses.isEmpty()) "" else "已显示全部 ${listedCourses.size} 节"
             moreCourses.visibility = if (more) View.VISIBLE else View.GONE
             moreCourses.isEnabled = !loadingCourses
             moreCourses.text = if (loadingCourses) "正在加载…" else "加载更多"
@@ -506,7 +600,7 @@ internal class VideoPlaybackPage(
                     sortCourses.text = label
                     sortCourses.contentDescription = "课程排序，当前 ${label.substringBefore(' ')}"
                     paintCourseList()
-                    if (selectedCourse >= 0) courseRows.setSelection((selectedCourse - 1).coerceAtLeast(0))
+                    revealSelectedCourse()
                 }
             }
         }
@@ -525,7 +619,7 @@ internal class VideoPlaybackPage(
             }
         }
         paintCourseList()
-        if (selectedCourse >= 0) courseRows.setSelection((selectedCourse - 1).coerceAtLeast(0))
+        revealSelectedCourse()
         fun showCourseDialog() {
             val holder = FrameLayout(activity)
             embeddedCourses.removeView(coursePanel)
@@ -548,8 +642,8 @@ internal class VideoPlaybackPage(
                 video.controllerShowTimeoutMs = 3_000
             }
             sheet.show()
-            sheet.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(0xFFBFC6FF.toInt())
-            if (selectedCourse >= 0) courseRows.setSelection((selectedCourse - 1).coerceAtLeast(0))
+            sheet.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(actionActiveColor)
+            revealSelectedCourse()
         }
         val sleepHandler = Handler(Looper.getMainLooper())
         val timer = actionCell(R.drawable.ic_timer, "定时", "睡眠定时") {}
@@ -900,7 +994,9 @@ internal class VideoPlaybackPage(
                         val tapped = gestureMode == 0 && !speedHeld &&
                             event.actionMasked == MotionEvent.ACTION_UP
                         if (gestureMode == 1 && player.duration > 0) player.seekTo(seekTarget)
-                        if (player.playbackParameters.speed != speedBase) {
+                        // 只有长按临时 2x 才需要恢复。普通单击/滑动时 speedBase 可能是
+                        // 上一次手势留下的旧值（初始 1f），无条件恢复会把用户刚选的倍速打回默认。
+                        if (speedHeld && player.playbackParameters.speed != speedBase) {
                             player.setPlaybackParameters(PlaybackParameters(speedBase))
                             paintSpeed()
                         }

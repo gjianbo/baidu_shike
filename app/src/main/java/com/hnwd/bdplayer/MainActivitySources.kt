@@ -722,6 +722,8 @@ internal fun MainActivity.setActiveGroup(group: String) {
         tabFolders.remove(Screen.GROUPS)
         tabScroll.remove(Screen.GROUPS)
         folderPositionsByScreen.remove(Screen.GROUPS)
+        // 失效目录只在原群组里有意义，切来源后不要拿旧 path 去新群组里找。
+        staleFolder = null
     }
     gid = group
     homeCheckToken++

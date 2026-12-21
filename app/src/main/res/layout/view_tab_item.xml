@@ -12,12 +12,6 @@
         android:layout_width="64dp"
         android:layout_height="32dp">
 
-        <View
-            android:id="@+id/navIndicator"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:background="@color/transparent" />
-
         <ImageView
             android:id="@+id/navIcon"
             android:layout_width="23dp"

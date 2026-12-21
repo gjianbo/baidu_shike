@@ -1,39 +1,44 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 暖纸底 + 靛蓝主色 · 浅色 -->
-    <color name="bg">#F7F5EF</color>
-    <color name="surface">#FFFDF8</color>
-    <color name="surface2">#F2EFE7</color>
-    <color name="ink">#1B1C20</color>
-    <color name="ink2">#5E5C66</color>
-    <color name="ink3">#75727C</color>
-    <color name="line">#DED9D0</color>
-    <color name="line2">#C9C3B8</color>
-    <color name="accent">#3B4CCB</color>
-    <color name="accentSoft">#DFE1FF</color>
-    <color name="accentInk">#2E3BB2</color>
-    <color name="accentWash">#2E3B4CCB</color>
+    <color name="bg">#F4F5FA</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="surface2">#ECEEF6</color>
+    <color name="ink">#202338</color>
+    <color name="ink2">#626780</color>
+    <color name="ink3">#646981</color>
+    <color name="line">#DDE0EB</color>
+    <color name="line2">#BAC0D5</color>
+    <color name="accent">#5154BA</color>
+    <color name="accentSoft">#ECEBFD</color>
+    <color name="accentInk">#3F429F</color>
+    <color name="accentWash">#245154BA</color>
     <color name="onAccent">#FFFFFF</color>
     <color name="ok">#2C6A4E</color>
-    <color name="okSoft">#C3EBD8</color>
-    <color name="barTrack">#DED9D0</color>
-
-    <!-- 固定靛蓝 hero -->
-
-    <!-- 类型色 -->
+    <color name="okSoft">#D9F1E5</color>
+    <color name="barTrack">#DDE0EB</color>
     <color name="star">#A05A00</color>
-    <color name="audioSoft">#E2E1F4</color>
-    <color name="folderSoft">#FFDEAA</color>
-    <color name="folderInk">#6A4500</color>
-    <color name="pdfSoft">#FFDAD6</color>
-    <color name="pdfInk">#93000A</color>
+    <color name="audioSoft">#ECEBFD</color>
+    <color name="folderSoft">#F9E9CD</color>
+    <color name="folderInk">#805115</color>
+    <color name="pdfSoft">#FFE4E8</color>
+    <color name="pdfInk">#972939</color>
     <color name="danger">#BA1A1A</color>
+    <color name="navPill">#ECEBFD</color>
+    <color name="videoGlyph">#6769CE</color>
+    <color name="onVideoGlyph">#FFFFFF</color>
+    <color name="pdfGlyph">#AC3344</color>
+    <color name="onPdfGlyph">#FFFFFF</color>
+    <color name="taskSurface">#484CA7</color>
+    <color name="taskTitle">#FFFFFF</color>
+    <color name="taskDetail">#E2E4FF</color>
+    <color name="taskProgress">#F0F1FF</color>
+    <color name="taskTrack">#777BC6</color>
 
-    <!-- 组件 -->
-    <color name="launcher_background">#F7F5F2</color>
-    <color name="logoBg">#1B1C20</color>
-    <color name="logoInk">#FFFFFF</color>
-    <color name="navPill">#DFE1FF</color>
+    <!-- 启动器和视频叠层有固定的渲染背景。 -->
+    <color name="launcher_background">#F4F5FA</color>
+    <color name="launcher_back_sheet">#A6A4EF</color>
+    <color name="launcher_front_sheet">#5154BA</color>
+    <color name="videoOverlayAccent">#B9BDFF</color>
     <color name="white">#FFFFFF</color>
     <color name="transparent">#00000000</color>
 </resources>

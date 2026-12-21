@@ -15,16 +15,13 @@
         android:paddingStart="@dimen/page_pad"
         android:paddingEnd="10dp">
 
-        <TextView
-            android:id="@+id/brandLogo"
+        <ImageView
             android:layout_width="30dp"
             android:layout_height="30dp"
             android:background="@drawable/bg_logo"
-            android:gravity="center"
-            android:text="拾"
-            android:textColor="@color/logoInk"
-            android:textSize="16sp"
-            android:textStyle="bold" />
+            android:importantForAccessibility="no"
+            android:padding="3dp"
+            android:src="@drawable/ic_brand" />
 
         <TextView
             android:layout_width="wrap_content"
