@@ -61,7 +61,10 @@ internal object DownloadLinkResolver {
         val ua = task.userAgent
         return when (DownloadLogic.routeOf(entry)) {
             DownloadRoute.QUARK -> {
-                TransferSession.requireAccount(task.provider, task.viewer, session.quarkAccount())
+                TransferSession.requireAccount(
+                    task.provider, task.viewer, session.quarkAccount(),
+                    TransferSession.legacyQuarkSessionId(session.cookie),
+                )
                 val drive = QuarkPersonalDrive.forTransfer(session, ua)
                 val link = try {
                     drive.downloadForTransfer(QuarkFile(entry.fileId, entry.name, false))

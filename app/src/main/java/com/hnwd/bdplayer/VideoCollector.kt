@@ -130,15 +130,24 @@ internal fun MainActivity.collectorCanUse(provider: SourceProvider): Boolean = w
     SourceProvider.QUARK -> QuarkPersonalDrive.openSession() != null
 }
 
-/** 分享下载用的账号门禁：校验还在跑时不开下载页，也不算账号失效。 */
+/**
+ * 分享下载用的账号门禁：校验还在跑时不开下载页，也不算账号失效。
+ * 不指定 provider 时看「有没有任一网盘可用」：默认网盘登录失效但另一个还登着，
+ * 下载页该照常打开（会落到可用的那个），不能判成都没登录。
+ */
 internal fun MainActivity.collectorAccountGate(provider: SourceProvider? = null): CollectorAccountGate {
-    val target = provider ?: CollectorTargetStore.defaultProvider(SettingsHostAdapter())
-    val usable = runCatching {
-        collectorCanUse(target) && collectorAccount(target).isNotEmpty()
-    }.getOrDefault(false)
-    // 百度侧要等 WebView 就绪与账号校验；夸克的登录态直接读 Cookie，不参与这轮等待。
-    val pending = target == SourceProvider.BAIDU && (isAccountCheckPending() || !ready)
-    return CollectorAccountLogic.gate(pending, usable)
+    if (provider != null) {
+        val usable = runCatching { collectorCanUse(provider) && collectorAccount(provider).isNotEmpty() }
+            .getOrDefault(false)
+        // 百度侧要等 WebView 就绪与账号校验；夸克的登录态直接读 Cookie，不参与这轮等待。
+        val pending = provider == SourceProvider.BAIDU && (isAccountCheckPending() || !ready)
+        return CollectorAccountLogic.gate(pending, usable)
+    }
+    val usable = SourceProvider.entries.any { candidate ->
+        runCatching { collectorCanUse(candidate) && collectorAccount(candidate).isNotEmpty() }
+            .getOrDefault(false)
+    }
+    return CollectorAccountLogic.gate(isAccountCheckPending() || !ready, usable)
 }
 
 internal fun MainActivity.collectorUploadTargets(

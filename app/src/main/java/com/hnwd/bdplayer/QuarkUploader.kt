@@ -38,7 +38,10 @@ internal class QuarkUploader(context: Context, private val session: TransferSess
     @Volatile private var cancelled = false
 
     fun verifyAccount(expected: String) {
-        TransferSession.requireAccount(SourceProvider.QUARK, expected, session.quarkAccount())
+        TransferSession.requireAccount(
+            SourceProvider.QUARK, expected, session.quarkAccount(),
+            TransferSession.legacyQuarkSessionId(session.cookie),
+        )
     }
 
     fun cancel() {
